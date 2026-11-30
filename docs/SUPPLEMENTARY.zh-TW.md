@@ -50,16 +50,6 @@ AI 優先使用 NVIDIA GPU；VRAM 不足或歌曲太長時，確認後可改用 
 
 歌曲識別包含完整路徑，因此請不要手動複製音樂或處理結果資料夾來搬移，否則版本、錄音與歌單可能無法連上。
 
-## 打包精簡版 ZIP
-
-在 Windows 11 x64 的原始碼目錄開啟 PowerShell，指定已安裝 PySide6 的 Python（準備方式見 [Python 環境與原始碼執行](DEVELOPMENT.zh-TW.md)）：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/build-bootstrap-poc.ps1 -UiPython C:\path\to\python.exe
-```
-
-產物為 `dist/KaraMorph-bootstrap-poc.zip`，不含執行環境、模型與個人資料。重新打包既有產物時加上 `-Repack`。[打包細節](BOOTSTRAP.md)。
-
 ## 開發
 
 Python 環境設定與直接執行原始碼的方式，請見[開發指南](DEVELOPMENT.zh-TW.md)。

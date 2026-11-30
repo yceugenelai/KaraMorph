@@ -76,5 +76,5 @@ KaraMorph 自有原始碼採 [MIT](LICENSE)；相依套件、模型與原生執�
 - [播放速度與 Key](docs/SUPPLEMENTARY.zh-TW.md#播放速度與-key)
 - [處理清單與資料位置](docs/SUPPLEMENTARY.zh-TW.md#處理清單與資料位置)
 - [資料搬移](docs/SUPPLEMENTARY.zh-TW.md#資料搬移)
-- [打包精簡版 ZIP](docs/SUPPLEMENTARY.zh-TW.md#打包精簡版-zip)
+- [打包精簡版 ZIP](docs/BOOTSTRAP.md#building-from-source)
 - [開發](docs/SUPPLEMENTARY.zh-TW.md#開發)

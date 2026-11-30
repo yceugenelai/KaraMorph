@@ -76,5 +76,5 @@ Details are kept in the docs folder:
 - [Playback speed and key](docs/SUPPLEMENTARY.md#playback-speed-and-key)
 - [Song library and data locations](docs/SUPPLEMENTARY.md#song-library-and-data-locations)
 - [Moving user data](docs/SUPPLEMENTARY.md#moving-user-data)
-- [Build the lightweight ZIP](docs/SUPPLEMENTARY.md#build-the-lightweight-zip)
+- [Build the lightweight ZIP](docs/BOOTSTRAP.md#building-from-source)
 - [Development](docs/SUPPLEMENTARY.md#development)

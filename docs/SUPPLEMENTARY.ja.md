@@ -50,16 +50,6 @@ AI 処理は NVIDIA GPU を優先します。VRAM が不足する場合や長い
 
 曲の識別にはフルパスが含まれるため、音楽フォルダーや処理結果フォルダーを手動でコピーして移行しないでください。バージョン・録音・プレイリストとの関連が失われる場合があります。
 
-## 軽量 ZIP のビルド
-
-Windows 11 x64 でソースフォルダーから PowerShell を開き、PySide6 がインストールされた Python を指定してください（準備方法は [Python 環境とソースからの実行](DEVELOPMENT.ja.md)）：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/build-bootstrap-poc.ps1 -UiPython C:\path\to\python.exe
-```
-
-出力は `dist/KaraMorph-bootstrap-poc.zip` です。実行環境・モデル・個人データは含みません。既存パッケージを再ビルドする場合は `-Repack` を追加します。[ビルドの詳細](BOOTSTRAP.md)。
-
 ## 開発
 
 Python 環境の準備とソースからの実行は[開発ガイド](DEVELOPMENT.ja.md)を参照してください。

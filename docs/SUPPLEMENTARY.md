@@ -50,16 +50,6 @@ To move a profile to another computer (or to a new version), use **Settings → 
 
 Song identity includes the full path, so do not move by copying the music or output folders by hand; versions, recordings and playlists may lose their links.
 
-## Build the lightweight ZIP
-
-On Windows 11 x64, open PowerShell in this source folder. Use a Python environment with PySide6 installed (see [Python setup and source execution](DEVELOPMENT.md)):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/build-bootstrap-poc.ps1 -UiPython C:\path\to\python.exe
-```
-
-The archive is `dist/KaraMorph-bootstrap-poc.zip`; runtimes, models and personal data are excluded. To rebuild an existing package, add `-Repack`. [Build details](BOOTSTRAP.md).
-
 ## Development
 
 For Python environment setup and running from source, see [the developer guide](DEVELOPMENT.md).

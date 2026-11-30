@@ -2,28 +2,52 @@
 
 [English](DEPTH_ANIMATION.md) · [繁體中文](DEPTH_ANIMATION.zh-TW.md) · [日本語](DEPTH_ANIMATION.ja.md)
 
-Depth estimation selects parts of a still background for slow motion during karaoke or MV export. This experimental effect varies with the image.
+Back to the [README](../README.md)
 
-## Setup and playback
+Depth estimation picks part of a still background image to drift slowly during karaoke or MV export, instead of leaving it fully static. This is an experimental, heuristic effect, and quality varies with the image.
 
-1. Under **Settings → Model and component management**, select **Depth background animation** and download, repair or import Depth Anything V2 Small (about 100 MB). Deselect other models if unnecessary. Weights are downloaded separately; the [model card](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf) identifies the Small weights as Apache-2.0.
-2. Prepare the styling runtime; the ACE-Step model itself is not required. Expand **Background animation settings**, enable **Gentle background motion** and **Depth background animation (experimental)**, and save. Depth animation is enabled for new settings by default.
-3. Start singing. The window header reports the mode, processing state, selected A3 method and mask coverage. A separate process prepares each image; ordinary background motion remains available while preparing or if preparation fails.
+<!-- TODO screenshot: singing window header showing the background mode / processing state -->
 
-## Preprocessing and cache
+## Set up
 
-Stop singing, select songs on **Process songs** and choose **Prepare background animation**, or right-click a song or version. The current background source determines which song images, shared images and embedded covers are processed. Progress, failures and cancellation are available in the work area.
+1. In **Settings → Model and component management**, select **Depth background animation** and download (or repair/import) the Depth Anything V2 Small weights (about 100 MB, Apache-2.0 per its [model card](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf)). Deselect other models you don't need.
+2. Prepare the styling runtime; the ACE-Step model itself isn't required. Expand **Background animation settings**, enable **Gentle background motion** and **Depth background animation (experimental)**, and save. (New settings enable depth animation by default.)
 
-A green status icon means all current backgrounds are prepared; amber means some are prepared. Hover over the status for the count. Results are stored in `.app_data/cache/depth-motion` and do not belong in version control. Each uncached image starts a model process, so a large batch can take time.
+## Using it while singing
 
-Strength and speed changes reuse masks. Coverage, expansion or solid-mask changes require preparing affected images again; changing an image or the model may also require preparation. Old caches are retained and can be reused when switching back if the image and model still match.
+Start singing as usual. The window header reports the current mode, processing state, selected method and mask coverage. Each image is prepared in a separate process; ordinary background motion stays in use while an image is being prepared, or if preparation fails.
 
-## Settings and MV export
+## Preparing images ahead of time
 
-**Background animation settings** provides strength, speed, minimum and maximum coverage, person and landscape expansion, and solid masks. Defaults for new settings are 30% strength, 40% speed, 2%–70% coverage, 18 px person expansion, 4 px landscape expansion, and solid masks enabled. Coverage limits guide mask selection; actual coverage can fall outside them if no candidate fits. Scroll the page with the wheel; edit animation values by typing or using the arrows.
+To avoid waiting during playback:
 
-For MV export, enable **Use depth background animation**. Enable **Image motion** too to combine local motion with whole-image pan and zoom. Preview uses prepared masks; missing masks are prepared before export. If the model or runtime is unavailable or preparation fails, export reports the reason and stops; you can disable depth animation and export again. See [MV export](MV_EXPORT.md).
+1. Stop playback, select songs on **Process songs**, and choose **Prepare background animation** (also available by right-click on a song or version).
+2. This processes whatever the current background setting would use — song images, shared images and embedded covers.
+3. A green status icon means everything is prepared; amber means some are. Hover to see the count. Progress, failures and cancellation appear in the work area.
+
+Results are cached in `.app_data/cache/depth-motion`. Each new image needs its own processing pass, so a large batch takes a while; cached results are reused, and re-running preprocessing can also index caches made by older app versions.
+
+## Adjusting the effect
+
+**Background animation settings** controls the following (defaults for new settings shown):
+
+| Setting | Default |
+| --- | --- |
+| Motion strength | 30% |
+| Motion speed | 40% |
+| Mask coverage | 2%–70% |
+| Person mask expansion | 18 px |
+| Landscape mask expansion | 4 px |
+| Solid masks | Enabled |
+
+Changing **strength** or **speed** reuses existing masks. Changing **coverage**, **expansion** or **solid masks** requires re-preparing the affected images.
+
+## Using it in an MV export
+
+Enable **Use depth background animation** in the MV export settings; add **Image motion** too to combine it with whole-image pan and zoom. Missing masks are prepared automatically before export. If the model or runtime is unavailable, or preparation fails, export stops with a message — disable depth animation and export again if needed. See [Create an MV](MV_EXPORT.md).
 
 ## Limitations
 
-Depth and person/landscape decisions are heuristics rather than semantic segmentation. They can select unwanted regions, move the ground or leave ghosting. Processing uses CUDA when available, otherwise CPU; first-time processing can affect performance. Prepare images in advance or disable depth animation if playback is affected. See [Backgrounds](BACKGROUNDS.md) for image sources and rotation.
+This is a heuristic, not true scene understanding — it can select the wrong region, move the ground, or leave ghosting. It uses CUDA when available, otherwise CPU, so first-time processing can affect performance; prepare images ahead of time or disable the feature if playback feels affected.
+
+See [Backgrounds](BACKGROUNDS.md) for where background images come from and how rotation works.

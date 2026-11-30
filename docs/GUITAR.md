@@ -2,26 +2,56 @@
 
 [English](GUITAR.md) · [繁體中文](GUITAR.zh-TW.md) · [日本語](GUITAR.ja.md)
 
-On a fresh installation, **Guitar practice** is disabled and the plugin is not downloaded automatically. Under **Settings → Plugin management**, enable the plugin and save Settings; its tab appears between MV export and Settings. Before first use, select **Install / repair guitar plugin** in the same section. LV-Chordia and its CPU runtime are downloaded to `.runtime/guitar`, independently of the existing separation and styling environments. Installation needs network access and disk space; recognition then runs locally. Existing users who already installed the plugin retain access unless they saved an explicit disabled setting.
+Back to the [README](../README.md)
 
-Generation, cancellation, chart version, capo, smoothing and PDF export share one row, with playback controls underneath. **Edit chords** is collapsed by default. Chord diagrams appear above their corresponding lyrics with spacing to avoid overlap; click a diagram to seek. Strings run from low E on the left to high E on the right; × means muted, ○ means open, and 1–4 indicate fingers. A number at the left indicates the starting fret relative to the capo.
+Generate a chord chart aligned with the lyrics, then play along with the original recording or the separated backing.
 
-Choose small, medium or large diagrams; small is the default, and the selection is saved with the chart. During playback the current diagram has a gold background, border and dot, including no-chord sections in the intro. When there is room for at least two rows, the chart scrolls near the penultimate visible row so the next section is available earlier.
+## Enable the plugin
 
-To adjust a line, select one of its chords under **Edit chords** and choose **Align chord with lyrics…**. If it spans multiple lines, choose the line first. Move the `|` markers in the lyric text to adjust all chords at once, in the chord order shown above the editor. For example, `|words|end|||` places the last three chords after the lyrics. Keep the lyric text and marker count unchanged; literal `|` and backslash characters appear as `\|` and `\\`. Use **Restore automatic placement**, then save, to reset the line.
+Guitar practice is disabled on a fresh installation, and nothing is downloaded automatically.
 
-Alternatively, right-click a chord diagram and choose **Edit all chord positions in this line…** to edit that diagram's lyric line directly. Left-clicking still seeks playback.
+1. In **Settings → Plugin management**, enable **Guitar practice** and save. Its tab then appears between **MV export** and **Settings**.
+2. Before first use, click **Install / repair guitar plugin** in the same section. This downloads LV-Chordia and a CPU runtime into `.runtime/guitar`, separate from the existing separation and styling environments. It needs network access and disk space; recognition then runs locally.
 
-This changes chart layout only, not chord or lyric playback times. Use the Assets timing tool if an entire lyric line is mistimed. Adjustments are saved per song version and chart mode; old adjustments are retained but not applied when the lyric text, timing or chord interval no longer matches.
+If you installed the plugin before, it stays enabled unless you explicitly turned it off.
 
-The chart header uses the thumbnail selected in the song's image assets, falling back to its embedded cover. Expand **Edit chart information** below the chart to set a title, artist, note and chart-specific image for this song version; saving does not change the music file or its original thumbnail setting. **Export PDF…** saves the selected chart, capo shapes, lyrics and header as an automatically paginated A4 PDF. The playback highlight is omitted. Generate a chart before exporting.
+## Generate a chord chart
 
-Common chords use built-in shapes. For supported chord symbols without a built-in shape, the app attempts to generate a standard-tuning voicing subject to pitch, bass and finger-span constraints, and saves successful results in `.app_data/guitar-voicings.json` for reuse. Generated diagrams are labelled **Generated**. These checks do not guarantee a comfortable fingering or a suitable musical choice, so verify them yourself. Unsupported symbols and chords for which no suitable shape was found show **No diagram available**.
+![The Guitar practice tab with a generated chord chart](images/en/guitar-1.png)
 
-Choose a song and version, then generate a chart. The original/separated-backing choice analyzes the existing backing; prepare separation first if it is missing. Other versions are analyzed using their own audio and have separate charts. Original and separated backing can be selected for playback; derived versions play their own audio, avoiding mismatched arrangements and speeds.
+1. Choose a song and version, then click **Generate**.
+   - For the original recording or the separated backing, that audio is analyzed directly; separate the song first if it isn't yet.
+   - Every other version (speed/key adjustment, style version) is analyzed from its own audio and keeps its own chart.
+2. Chord diagrams appear above the matching lyrics. Strings run from low E (left) to high E (right); `×` means muted, `○` means open, `1`–`4` are fingers, and the number on the left is the starting fret relative to the capo.
+3. During playback, the current chord is highlighted in gold, including chord-free sections such as the intro. Click a diagram to jump playback to that point.
 
-The chart uses saved LRC lyrics, version speed and lyric offsets. Play, pause, seek, or click the chart or list to jump; playback follows the current line and chord. Ordinary LRC has line timestamps only, so positions within each line are estimated and are not word-accurate. Chord timings remain available without LRC.
+Choose **small / medium / large** diagrams (saved with the chart); once there's room for two rows, the view scrolls ahead a little early so the next section is already visible.
 
-Choose raw, smoothed, standard or simple charts. Adjust smoothing strength and apply it without rerunning the model. Double-click a list item to edit a single **concert-pitch** chord; edits are saved for the current chart mode. Edits are tied to their original chord and time interval: if smoothing changes the interval, the old edit remains saved but is not applied to a different interval. Regeneration backs up charts containing edits; **Restore previous chart** restores the most recent backup. The model's original output is kept separate from manual edits.
+## Chart style and capo
 
-Capo 0–7 changes displayed shapes and is saved with the chart; it does not change the audio or saved concert-pitch chords. For example, F# with capo 2 displays an E shape. Recognition is approximate; verify by listening. Guitar recording is not yet supported. Regenerate after changing the version's audio. Charts are stored under `songs/<song ID>/guitar/` in the output folder.
+- Choose **raw**, **smoothed**, **standard** or **simple** charts, and adjust smoothing strength without rerunning the model.
+- **Capo 0–7** changes only the displayed shapes (for example, F# with capo 2 shows an E shape) — it never changes the audio or the saved concert-pitch chords.
+- Recognition is approximate, so verify what you see by listening.
+
+## Fixing a chord or its position
+
+- **Wrong chord**: in **Edit chords**, double-click a chord and enter the correct concert-pitch chord. The fix is saved for the current chart style.
+- **Wrong position relative to the lyrics**: select the chord in **Edit chords**, choose **Align chord with lyrics…** (pick the line first if the chord spans more than one line), then move the `|` markers in the lyric text to place the chords listed above the editor — for example, `|lyrics|end|||` puts the last three chords after the lyrics. Keep the lyric text and marker count unchanged; a literal `|` or `\` in the lyrics shows escaped as `\|` / `\\`. Use **Restore automatic placement** to reset the line.
+- Or right-click a chord diagram and choose **Edit all chord positions in this line…** to jump straight to that line's editor (left-click still seeks playback).
+
+![The "Align chord with lyrics…" editor, showing the `|` marker syntax](images/en/guitar-2.png)
+
+This only changes how the chart is laid out, never when chords or lyrics actually play. If a whole lyric line is mistimed, fix that in the Assets timing tool instead. Regenerating a chart that has manual edits backs it up first — use **Restore previous chart** to bring one back.
+
+## Chart info and PDF export
+
+Expand **Edit chart information** to set a title, artist, note and a chart-specific image for this song version (falls back to the song's thumbnail or embedded cover); this never changes the music file itself.
+
+Click **Export PDF…** to save the current chart, capo shapes, lyrics and header as a paginated A4 PDF (generate a chart first). The playback highlight is not included.
+
+## Good to know
+
+- Chords without a built-in shape are generated automatically where possible and labelled **Generated**. These checks don't guarantee a comfortable or musically fitting fingering, so verify them yourself; unsupported chords show **No diagram available**.
+- Chord and lyric timing follow the saved LRC and version speed; positions within a line are estimated, not word-accurate.
+- Guitar recording isn't supported yet.
+- Charts are stored per song under `songs/<song ID>/guitar/` in the output folder.

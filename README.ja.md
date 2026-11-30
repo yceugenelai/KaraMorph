@@ -76,5 +76,5 @@ KaraMorph 独自のソースは [MIT](LICENSE) です。依存パッケージ、
 - [再生速度とキー](docs/SUPPLEMENTARY.ja.md#再生速度とキー)
 - [楽曲一覧とデータの場所](docs/SUPPLEMENTARY.ja.md#楽曲一覧とデータの場所)
 - [ユーザーデータの移行](docs/SUPPLEMENTARY.ja.md#ユーザーデータの移行)
-- [軽量 ZIP のビルド](docs/SUPPLEMENTARY.ja.md#軽量-zip-のビルド)
+- [軽量 ZIP のビルド](docs/BOOTSTRAP.md#building-from-source)
 - [開発](docs/SUPPLEMENTARY.ja.md#開発)
