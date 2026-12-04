@@ -13,7 +13,7 @@ import numpy as np
 from PySide6.QtCore import QBuffer, QByteArray, QEventLoop, QIODevice, QObject, QPoint, QProcess, QRect, QRunnable, QThreadPool, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QIcon, QPainter, QPixmap
 from PySide6.QtMultimedia import QtAudio, QAudioFormat, QAudioOutput, QAudioSink, QMediaDevices, QMediaPlayer
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFileDialog,
                                QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
                                QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QSlider, QSpinBox,
@@ -160,6 +160,8 @@ def version_label(variant: dict, variants_by_id: dict[str, dict] | None = None, 
 
 
 class ConsumerWindow(QMainWindow):
+    word_lyrics_updated = Signal(str, bool, str)
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("KaraMorph")
@@ -189,6 +191,9 @@ class ConsumerWindow(QMainWindow):
         self.lyric_lookup = LyricsLookup(self)
         self.lyric_lookup.done.connect(self._lyrics_finished)
         self.lyric_lookup.status.connect(self._lyrics_status)
+        self.word_lyrics_task = None
+        self.word_lyrics_install_process = None
+        self.word_lyrics_install_log = ''
         self.playing_item = None
         self.models_dialog = None
         self.install_process = None
@@ -497,6 +502,8 @@ class ConsumerWindow(QMainWindow):
         actions.addWidget(self.reload_library)
         actions.addWidget(self._button(t('批次分離人聲'), self.batch_separate))
         actions.addWidget(self._button(t('批次抓取歌詞'), self.batch_lyrics))
+        actions.addWidget(self._button(t('批次產生逐字歌詞'), self.batch_word_lyrics))
+        actions.addWidget(self._button(t('批次重新產生逐字歌詞'), self.batch_regenerate_word_lyrics))
         self.depth_prepare_button = self._button(t('預處理背景動畫'), self.batch_depth_motion)
         self.depth_prepare_button.setToolTip(t('依唱歌背景影像設定，預先處理勾選歌曲使用的圖片。'))
         actions.addWidget(self.depth_prepare_button)
@@ -724,6 +731,32 @@ class ConsumerWindow(QMainWindow):
         self.guitar_install_status.setWordWrap(True)
         self.guitar.installation_status.connect(self.guitar_install_status.setText)
         plugin_layout.addWidget(self.guitar_install_status)
+        self.word_lyrics_enabled = QCheckBox(t('啟用逐字歌詞插件'))
+        self.word_lyrics_enabled.setChecked(bool(self.settings.get('word_lyrics_enabled', False)))
+        plugin_layout.addWidget(self.word_lyrics_enabled)
+        plugin_layout.addWidget(self._button(t('安裝／修復逐字歌詞插件'), self.install_word_lyrics))
+        from app.plugins.word_lyrics.task import runtime_paths
+        self.word_lyrics_install_status = QLabel(t('逐字歌詞插件已安裝。') if runtime_paths()[1].is_file() else t('逐字歌詞插件尚未安裝。'))
+        self.word_lyrics_install_status.setWordWrap(True)
+        plugin_layout.addWidget(self.word_lyrics_install_status)
+        self.word_lyrics_colors = QCheckBox(t('以不同顏色顯示模型與推測時間'))
+        self.word_lyrics_colors.setChecked(bool(self.settings.get('word_lyrics_source_colors', False)))
+        plugin_layout.addWidget(self.word_lyrics_colors)
+        from app.plugins.word_lyrics.colors import word_highlight_color
+        self.word_lyrics_color_value = word_highlight_color(self.settings.get('word_lyrics_highlight_color'))
+        self.word_lyrics_color_button = QPushButton()
+        self.word_lyrics_color_button.clicked.connect(self.choose_word_lyrics_color)
+        self.word_lyrics_colors.toggled.connect(self._update_word_lyrics_color_button)
+        self._update_word_lyrics_color_button()
+        plugin_layout.addWidget(self.word_lyrics_color_button)
+        plugin_layout.addWidget(self._button(t('還原逐字高亮預設顏色'), self.reset_word_lyrics_color))
+        self.word_lyrics_language = QComboBox()
+        for label, key in [(t('自動判斷'), 'auto'), (t('日文'), 'ja'), (t('英文'), 'en'), (t('中文'), 'zh')]: self.word_lyrics_language.addItem(label, key)
+        self.word_lyrics_language.setCurrentIndex(max(0, self.word_lyrics_language.findData(self.settings.get('word_lyrics_language', 'auto'))))
+        language_hint = QLabel(t('逐字歌詞語言（批次處理時套用至每首歌）'))
+        language_hint.setToolTip(t('自動模式依假名或拉丁文字判斷；純漢字等無法判斷時請手動指定。'))
+        plugin_layout.addWidget(language_hint)
+        plugin_layout.addWidget(self.word_lyrics_language)
         layout.addWidget(plugin_group)
         if (ROOT / 'bootstrap-launcher.json').is_file():
             layout.addWidget(self._button(t('管理安裝'), self.open_install_manager))
@@ -1083,6 +1116,10 @@ class ConsumerWindow(QMainWindow):
         self.settings['background_motion'] = self.background_motion.isChecked()
         self.settings['background_depth_motion'] = self.background_depth_motion.isChecked()
         self.settings['guitar_plugin_enabled'] = self.guitar_enabled.isChecked()
+        self.settings['word_lyrics_enabled'] = self.word_lyrics_enabled.isChecked()
+        self.settings['word_lyrics_source_colors'] = self.word_lyrics_colors.isChecked()
+        self.settings['word_lyrics_highlight_color'] = self.word_lyrics_color_value
+        self.settings['word_lyrics_language'] = self.word_lyrics_language.currentData()
         self.centralWidget().setTabVisible(self.centralWidget().indexOf(self.guitar),self.guitar_enabled.isChecked())
         self.settings.update({'depth_' + key: field.value() for key, field in self.depth_fields.items()})
         self.settings['depth_solid'] = self.depth_solid.isChecked()
@@ -1097,6 +1134,10 @@ class ConsumerWindow(QMainWindow):
         if self.karaoke_window is not None:
             self.karaoke_window.set_background_motion(self.settings['background_motion'])
             self.karaoke_window.set_depth_motion(self.settings['background_depth_motion'])
+            self.karaoke_window.canvas.word_source_colors = self.settings['word_lyrics_source_colors']
+            self.karaoke_window.canvas.word_highlight_color = self.word_lyrics_color_value
+            self.karaoke_window.canvas._lyric_cache.clear()
+            self.karaoke_window.canvas.update()
         self.refresh_tree()
         if changed:
             self.scan_library()
@@ -1835,6 +1876,10 @@ class ConsumerWindow(QMainWindow):
             self.info.setToolTip(message)
 
     def closeEvent(self, event):
+        if self.word_lyrics_install_process and self.word_lyrics_install_process.state() != QProcess.ProcessState.NotRunning:
+            QMessageBox.information(self, t('管理安裝'), t('逐字歌詞插件安裝中，請等待完成。'))
+            event.ignore()
+            return
         if self.guitar.process and self.guitar.operation == 'install':
             QMessageBox.information(self, t('管理安裝'), t('吉他插件安裝中，請等待完成。'))
             event.ignore()
@@ -1853,6 +1898,9 @@ class ConsumerWindow(QMainWindow):
         self.flush_audio_preferences()
         self._save_last_queue()
         self.lyric_lookup.cancel()
+        if self.word_lyrics_task:
+            self.word_lyrics_task.cancel()
+            self.word_lyrics_task = None
         if self.depth_batch_task:
             self.depth_batch_task.cancel()
             self.depth_batch_task = None
@@ -2364,6 +2412,82 @@ class ConsumerWindow(QMainWindow):
     def batch_lyrics(self):
         self._submit(self._selected_for_batch(), "lyrics")
 
+    def batch_word_lyrics(self):
+        self.queue_word_lyrics(self._selected_for_batch())
+
+    def batch_regenerate_word_lyrics(self):
+        ids = self._selected_for_batch()
+        if not ids:
+            return
+        if QMessageBox.question(self, t('批次重新產生逐字歌詞'),
+                t('將重新產生所選歌曲的逐字歌詞，成功後取代舊結果；失敗時保留原結果。繼續嗎？')) != QMessageBox.StandardButton.Yes:
+            return
+        self.queue_word_lyrics(ids, replace_existing=True)
+
+    def _update_word_lyrics_color_button(self, *_):
+        self.word_lyrics_color_button.setText(t('逐字高亮顏色：{p0}', p0=self.word_lyrics_color_value.upper()))
+        self.word_lyrics_color_button.setToolTip(t('啟用來源分色時，會優先使用模型與推測各自的顏色。'))
+        color = QColor(self.word_lyrics_color_value)
+        foreground = '#172235' if color.lightness() > 145 else '#ffffff'
+        self.word_lyrics_color_button.setStyleSheet(f'background-color: {self.word_lyrics_color_value}; color: {foreground};')
+
+    def choose_word_lyrics_color(self):
+        color = QColorDialog.getColor(QColor(self.word_lyrics_color_value), self, t('選擇逐字高亮顏色'))
+        if color.isValid():
+            self.word_lyrics_color_value = color.name()
+            self._update_word_lyrics_color_button()
+
+    def reset_word_lyrics_color(self):
+        from app.plugins.word_lyrics.colors import DEFAULT_WORD_HIGHLIGHT_COLOR
+        self.word_lyrics_color_value = DEFAULT_WORD_HIGHLIGHT_COLOR
+        self._update_word_lyrics_color_button()
+
+    def queue_word_lyrics(self, ids, replace_existing=False):
+        if not self.settings.get('word_lyrics_enabled', False):
+            QMessageBox.information(self, t('逐字歌詞'), t('請先在設定啟用並安裝逐字歌詞插件。'))
+            return
+        from app.plugins.word_lyrics.task import runtime_paths
+        python, marker, model = runtime_paths()
+        if not python.is_file() or not marker.is_file() or not (model/'config.json').is_file():
+            QMessageBox.information(self, t('逐字歌詞'), t('請先在設定安裝逐字歌詞插件。'))
+            return
+        self._submit(ids, 'word_lyrics', {'language':self.settings.get('word_lyrics_language', 'auto'), 'replace_existing':bool(replace_existing)})
+
+    def install_word_lyrics(self):
+        if self.word_lyrics_install_process or self.word_lyrics_task:
+            QMessageBox.information(self, t('逐字歌詞'), t('請等待逐字歌詞目前的工作完成。'))
+            return
+        process = QProcess(self)
+        self.word_lyrics_install_process = process
+        self.word_lyrics_install_log = ''
+        process.setWorkingDirectory(str(ROOT))
+        from PySide6.QtCore import QProcessEnvironment
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert('PYTHONUTF8', '1')
+        env.insert('PYTHONIOENCODING', 'utf-8')
+        process.setProcessEnvironment(env)
+        process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        def read():
+            self.word_lyrics_install_log = (self.word_lyrics_install_log + bytes(process.readAllStandardOutput()).decode('utf-8', errors='replace'))[-12000:]
+        def done(code, _status):
+            if self.word_lyrics_install_process is not process:
+                return
+            read()
+            self.word_lyrics_install_process = None
+            self.word_lyrics_install_status.setText(t('逐字歌詞插件已安裝。') if code == 0 else t('逐字歌詞插件安裝失敗，請查看詳細資訊。'))
+            if code != 0:
+                QMessageBox.warning(self, t('安裝失敗'), self.word_lyrics_install_log[-2000:] or t('無法啟動安裝程式'))
+            process.deleteLater()
+        def failed(error):
+            if error == QProcess.ProcessError.FailedToStart:
+                self.word_lyrics_install_log = process.errorString()
+                done(1, None)
+        process.readyReadStandardOutput.connect(read)
+        process.finished.connect(done)
+        process.errorOccurred.connect(failed)
+        self.word_lyrics_install_status.setText(t('正在安裝逐字歌詞插件與下載模型，可能需要數分鐘。'))
+        process.start(sys.executable, [str(ROOT/'workers/word_lyrics_install.py')])
+
     def batch_depth_motion(self):
         self.prepare_depth_motion(self._selected_for_batch())
 
@@ -2426,6 +2550,20 @@ class ConsumerWindow(QMainWindow):
         if self.active_op and self.active_op["mode"] == "lyrics":
             self.work_stage = detail
             self._update_work_summary()
+
+    def _lyrics_status_word(self, detail):
+        if self.active_op and self.active_op['mode'] == 'word_lyrics':
+            self.work_stage = detail
+            self._update_work_summary()
+
+    def _word_lyrics_finished(self, song_id, ok, detail):
+        self.word_lyrics_task = None
+        self.word_lyrics_updated.emit(song_id, ok, detail)
+        if self._closing or not self.active_op or self.active_op.get('song_id') != song_id or self.active_op['mode'] != 'word_lyrics':
+            return
+        if ok and self.playing_item and self.playing_item.get('song_id') == song_id and self.karaoke_window:
+            self._sync_karaoke_song(self.playing_item)
+        self._finish_operation(ok, t(detail), show_error=False)
 
     def _lyrics_finished(self, outcome, detail):
         if not self.active_op or self.active_op["mode"] != "lyrics":
@@ -2534,7 +2672,11 @@ class ConsumerWindow(QMainWindow):
             if operation["song_id"] != (self.active_op or {}).get("song_id"):
                 self.job_state.pop(operation["song_id"], None)
         self.pending_ops.clear()
-        if self.active_op and self.active_op["mode"] == "lyrics":
+        if self.active_op and self.active_op['mode'] == 'word_lyrics':
+            task, self.word_lyrics_task = self.word_lyrics_task, None
+            if task: task.cancel()
+            if self.active_op: self._finish_operation(False, t('已取消'), show_error=False)
+        elif self.active_op and self.active_op["mode"] == "lyrics":
             self.lyric_lookup.cancel()
             self._finish_operation(False, t('已取消'), show_error=False)
         elif self.active_op and self.active_op['mode'] == 'depth':
@@ -2561,7 +2703,40 @@ class ConsumerWindow(QMainWindow):
             self._finish_operation(True, t('來源音檔無法使用，已跳過'), outcome="skipped")
             return
         catalog = load_catalog(self.workspace, song_id)
-        if self.active_op["mode"] == "lyrics":
+        if self.active_op["mode"] == "word_lyrics":
+            from app.plugins.word_lyrics.assets import detect_language, inputs, WORD_JSON, WORD_LRC
+            from app.plugins.word_lyrics.task import WordLyricsTask
+            folder = song_dir(self.workspace, song_id)/'assets'
+            replace_existing = self.active_op['request'].get('replace_existing', False)
+            if not replace_existing and ((folder/WORD_JSON).exists() or (folder/WORD_LRC).exists()):
+                self.word_lyrics_updated.emit(song_id, False, t('已有逐字歌詞，已跳過'))
+                self._finish_operation(True, t('已有逐字歌詞，已跳過'), outcome='skipped')
+                return
+            try:
+                request = inputs(self.workspace, song_id)
+                selected_language = self.active_op['request'].get('language', 'auto')
+                inferred_language = detect_language(request['lines'])
+                if selected_language == 'auto':
+                    selected_language = inferred_language
+                    if not selected_language:
+                        raise ValueError(t('無法自動判斷歌詞語言，請在設定手動指定。'))
+            except (OSError, ValueError) as error:
+                self.word_lyrics_updated.emit(song_id, False, str(error))
+                self._finish_operation(True, str(error), outcome='skipped')
+                return
+            self.job_state[song_id] = t('◷ 正在產生逐字歌詞')
+            self.work_stage = t('正在產生逐字歌詞')
+            self.refresh_tree()
+            self._update_work_summary()
+            if inferred_language and inferred_language != selected_language:
+                self.work_stage = t('歌詞語言可能與插件設定不同')
+                self._update_work_summary()
+            task = WordLyricsTask(self.workspace, song_id, selected_language, self, replace_existing=replace_existing)
+            self.word_lyrics_task = task
+            task.status.connect(lambda message: self._lyrics_status_word(message))
+            task.finished.connect(lambda ok, message: self._word_lyrics_finished(song_id, ok, message))
+            task.start()
+        elif self.active_op["mode"] == "lyrics":
             if has_lrclib(self.workspace, song_id):
                 self._finish_operation(True, t('已有 LRCLIB 結果，已跳過'), outcome="skipped")
             else:

@@ -323,6 +323,62 @@ class ConsumerUiTests(unittest.TestCase):
         self.assertEqual(self.window.pending_ops, [])
         self.assertIn('跳過 3', self.window.process_status.text())
 
+    def test_word_lyrics_batch_continues_after_missing_lrc(self):
+        self.populate(2)
+        folder=assets_dir(self.window.workspace,'s0'); folder.mkdir(parents=True)
+        (folder/'local.lrc').write_text('[00:01]歌詞',encoding='utf8')
+        vocal=self.root/'vocal.wav'; vocal.write_bytes(b'fixture')
+        save_lyric_state(self.window.workspace,'s0',{'source':'local','offsets':{}})
+        save_catalog(self.window.workspace,'s0',{'separation':{'manifest':{'stems':{'vocals':str(vocal),'instrumental':str(vocal)}}},'variants':[]})
+        save_lyric_state(self.window.workspace,'s1',{'source':'manual','offsets':{}})
+        class FakeTask(QObject):
+            status=Signal(str)
+            finished=Signal(bool,str)
+            def __init__(self, workspace, song_id, language, parent, replace_existing=False): super().__init__(parent)
+            def start(self): QTimer.singleShot(0,lambda:self.finished.emit(True,'ok'))
+        with patch('app.plugins.word_lyrics.task.WordLyricsTask',FakeTask):
+            self.window._submit(['s0','s1'],'word_lyrics',{'language':'ja'})
+            deadline=time.monotonic()+5
+            while (self.window.active_op or self.window.pending_ops) and time.monotonic()<deadline:
+                self.app.processEvents();time.sleep(.005)
+        self.assertIsNone(self.window.active_op)
+        self.assertEqual(self.window.batches[self.window.last_batch]['counts'],{'success':1,'skipped':1})
+        self.assertTrue(any('需要選用有逐行時間的 LRC' in x for x in self.window.batches[self.window.last_batch]['details']))
+
+    def test_word_lyrics_auto_detects_each_song_in_batch(self):
+        self.populate(3)
+        vocal=self.root/'vocal-auto.wav';vocal.write_bytes(b'fixture')
+        for song_id,text in [('s0','君のことを歌う'),('s1','hello world'),('s2','山川')]:
+            folder=assets_dir(self.window.workspace,song_id);folder.mkdir(parents=True)
+            (folder/'local.lrc').write_text('[00:01]'+text,encoding='utf8')
+            save_lyric_state(self.window.workspace,song_id,{'source':'local','offsets':{}})
+            save_catalog(self.window.workspace,song_id,{'separation':{'manifest':{'stems':{'vocals':str(vocal),'instrumental':str(vocal)}}},'variants':[]})
+        observed=[]
+        class FakeTask(QObject):
+            status=Signal(str);finished=Signal(bool,str)
+            def __init__(self, workspace, song_id, language, parent, replace_existing=False):
+                super().__init__(parent);observed.append((song_id,language))
+            def start(self): QTimer.singleShot(0,lambda:self.finished.emit(True,'ok'))
+        with patch('app.plugins.word_lyrics.task.WordLyricsTask',FakeTask):
+            self.window._submit(['s0','s1','s2'],'word_lyrics',{'language':'auto'})
+            deadline=time.monotonic()+5
+            while (self.window.active_op or self.window.pending_ops) and time.monotonic()<deadline:
+                self.app.processEvents();time.sleep(.005)
+        self.assertEqual(observed,[('s0','ja'),('s1','en')])
+        self.assertEqual(self.window.batches[self.window.last_batch]['counts'],{'success':2,'skipped':1})
+
+    def test_batch_regeneration_requires_confirmation(self):
+        with patch.object(self.window,'_selected_for_batch',return_value=['s0','s1']), \
+             patch.object(self.window,'queue_word_lyrics') as queue, \
+             patch('app.consumer.QMessageBox.question',return_value=QMessageBox.StandardButton.No):
+            self.window.batch_regenerate_word_lyrics()
+            queue.assert_not_called()
+        with patch.object(self.window,'_selected_for_batch',return_value=['s0','s1']), \
+             patch.object(self.window,'queue_word_lyrics') as queue, \
+             patch('app.consumer.QMessageBox.question',return_value=QMessageBox.StandardButton.Yes):
+            self.window.batch_regenerate_word_lyrics()
+            queue.assert_called_once_with(['s0','s1'],replace_existing=True)
+
     def test_depth_preprocess_uses_selected_backgrounds_and_continues_after_failure(self):
         self.populate(1)
         first, second = self.root / 'first.png', self.root / 'second.png'
@@ -413,6 +469,30 @@ class ConsumerUiTests(unittest.TestCase):
             self.window.save_settings()
         self.assertFalse(tabs.isTabVisible(index))
         self.assertFalse(self.window.settings['guitar_plugin_enabled'])
+
+    def test_word_lyrics_color_can_be_chosen_saved_and_reset(self):
+        from PySide6.QtGui import QColor
+        self.assertEqual(self.window.word_lyrics_language.currentData(),'auto')
+        self.assertEqual(self.window.word_lyrics_color_value,'#69b9ff')
+        with patch('app.consumer.QColorDialog.getColor',return_value=QColor('#2456a9')):
+            self.window.choose_word_lyrics_color()
+        self.assertEqual(self.window.word_lyrics_color_value,'#2456a9')
+        self.assertIn('#2456A9',self.window.word_lyrics_color_button.text())
+        source=self.root/'music_color';source.mkdir()
+        self.window.source_field.setText(str(source))
+        self.window.karaoke_window=Mock()
+        with patch.object(self.window,'scan_library'), patch('app.consumer.save_settings') as saved:
+            self.window.save_settings()
+        self.assertEqual(self.window.settings['word_lyrics_highlight_color'],'#2456a9')
+        self.assertEqual(saved.call_args.args[0]['word_lyrics_highlight_color'],'#2456a9')
+        self.assertEqual(self.window.karaoke_window.canvas.word_highlight_color,'#2456a9')
+        other=ConsumerWindow()
+        try:
+            self.assertEqual(other.word_lyrics_color_value,'#2456a9')
+        finally:
+            other.close();other.deleteLater();self.app.processEvents()
+        self.window.reset_word_lyrics_color()
+        self.assertEqual(self.window.word_lyrics_color_value,'#69b9ff')
 
     def test_fresh_install_hides_guitar_until_enabled_and_saved(self):
         with patch('app.consumer.ROOT',self.root):
@@ -1554,6 +1634,31 @@ class ConsumerUiTests(unittest.TestCase):
             self.assertEqual(task.call_args.args[0], vocal)
             task.return_value.start.assert_called_once()
             self.assertIsNone(self.window.karaoke_window.set_song.call_args.kwargs['timeline'])
+
+
+class WordTaskLogTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_failure_is_saved_and_log_path_is_reported(self):
+        from app.plugins.word_lyrics.task import WordLyricsTask
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch('app.plugins.word_lyrics.task.ROOT', root), patch('app.plugins.word_lyrics.task.worker_env', return_value={}):
+                task = WordLyricsTask(root, 'song')
+                result = []
+                task.finished.connect(lambda ok, message: result.append((ok, message)))
+                task._write_log('worker output\n')
+                task._finish(False, 'timing error')
+                self.assertEqual(len(result), 1)
+                self.assertFalse(result[0][0])
+                self.assertIn(str(task.log_path), result[0][1])
+                content = task.log_path.read_text(encoding='utf8')
+                self.assertIn('worker output', content)
+                self.assertIn('ERROR: timing error', content)
+                self.app.processEvents()
+
 
 
 if __name__ == '__main__':

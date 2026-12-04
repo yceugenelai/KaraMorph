@@ -72,7 +72,8 @@ class LyricsUiTests(unittest.TestCase):
 
     def test_lyrics_and_images_are_separate_and_preserve_edits(self):
         self.assertEqual(self.dialog.tabs.count(), 2)
-        self.assertEqual(self.dialog.lyric_tabs.count(), 4)
+        self.assertEqual(self.dialog.lyric_tabs.count(), 5)
+        self.assertEqual(self.dialog.lyric_tabs.tabText(4), '產生逐字歌詞')
         self.assertEqual(self.dialog.images.tabs.count(), 4)
         self.dialog.manual.setPlainText('unsaved lyric')
         self.dialog.tabs.setCurrentWidget(self.dialog.images)
@@ -232,6 +233,128 @@ class LyricsUiTests(unittest.TestCase):
         self.assertFalse(c.activity_tasks)
         self.assertNotIn('save_delay', kwargs)
         self.assertEqual(load_selected(c.workspace, 'song')[2]['offsets']['slow'], 400)
+
+    def test_word_timeline_repaints_within_line_and_keeps_original_text(self):
+        c = self.controller
+        for name in ['previous_song', 'toggle_pause', 'stop_playback', 'next_song', 'set_guide_vocal',
+                     '_set_singing_volume', '_set_guide_volume', '_set_monitor_volume', 'remember_audio_preference']:
+            setattr(c, name, Mock())
+        from app.audio_preferences import load_preferences
+        from app.lyrics import parse_word_lyrics
+        c.audio_preferences=load_preferences(c.settings)
+        c.audio,c.guide_audio,c.microphone,c.player=Mock(),Mock(),Mock(),Mock()
+        c.audio.volume.return_value=.6; c.guide_audio.volume.return_value=.12
+        c.record_checkbox=QCheckBox(); c.player.duration.return_value=5000; c.player.position.return_value=1250
+        timeline=parse_word_lyrics({'schema_version':1,'audio_duration_ms':5000,'lines':[{'text':'君の歌','hint_start_ms':1000,
+            'segments':[{'text':'君','start_ms':1000,'end_ms':1500,'source':'model'},
+                        {'text':'の歌','start_ms':1500,'end_ms':2500,'source':'estimated'}]}]})
+        window=KaraokeWindow(c)
+        window.set_song('Song','',[],5000,timeline=timeline)
+        self.assertEqual(window.canvas.lines,['君の歌'])
+        self.assertEqual(window.lyrics_status.text(),'逐字歌詞')
+        self.assertFalse(window.canvas.word_source_colors)
+        self.assertEqual(window.canvas.word_highlight_color,'#69b9ff')
+        self.assertEqual(window.timer.interval(),50)
+        with patch.object(window.canvas,'update') as update:
+            c.player.position.return_value=1600
+            window.update_progress()
+            update.assert_called_once()
+        window.show(); window.grab()
+        self.assertTrue(window.canvas._lyric_cache)
+        window.set_song('Plain','lyrics',[],5000)
+        self.assertEqual(window.timer.interval(),250)
+        window.close(); window.deleteLater()
+
+    def test_word_timing_tracks_variant_speed_delay_seek_and_live_tempo(self):
+        c = self.controller
+        for name in ['previous_song', 'toggle_pause', 'stop_playback', 'next_song', 'set_guide_vocal',
+                     '_set_singing_volume', '_set_guide_volume', '_set_monitor_volume', 'remember_audio_preference', 'set_live_effects']:
+            setattr(c, name, Mock())
+        from app.audio_preferences import load_preferences
+        from app.lyrics import parse_word_lyrics
+        c.audio_preferences=load_preferences(c.settings)
+        c.audio,c.guide_audio,c.microphone,c.player=Mock(),Mock(),Mock(),Mock()
+        c.audio.volume.return_value=.6; c.guide_audio.volume.return_value=.12
+        c.record_checkbox=QCheckBox(); c.player.duration.return_value=30000
+        c.settings['word_lyrics_highlight_color']='#12aBcD'
+        timeline=parse_word_lyrics({'schema_version':1,'audio_duration_ms':30000,'lines':[{'text':'歌','hint_start_ms':10000,
+            'segments':[{'text':'歌','start_ms':10000,'end_ms':11000,'source':'model'}]}]})
+        window=KaraokeWindow(c)
+        for speed, position in ((.8,13400),(1.25,8720)):
+            c.player.position.return_value=position
+            window.set_song('Song','',[],30000,timeline=timeline,playback_speed=speed,delay_ms=400)
+            self.assertEqual(window.canvas.word_position_ms,10400)
+            self.assertEqual(window.canvas.progress,0)
+            self.assertEqual(window.canvas.word_highlight_color,'#12abcd')
+            c.player.position.return_value=400
+            window.update_progress()
+            self.assertEqual(window.canvas.word_position_ms,0)
+            self.assertEqual(window.canvas.progress,-1)
+        c.player.position.return_value=8020
+        window.set_song('Song','',[],30000,timeline=timeline,playback_speed=1.25,delay_ms=-300)
+        self.assertEqual(window.canvas.word_position_ms,10400)
+        # Live tempo changes source position as audio plays; position itself is
+        # already on the source clock and must not be multiplied by tempo again.
+        c.player.position.return_value=10400
+        window.set_song('Song','',[],30000,timeline=timeline,playback_speed=1,delay_ms=0)
+        window.live_speed.setValue(130)
+        window.update_progress()
+        self.assertEqual(window.canvas.word_position_ms,10400)
+        window.live_speed.setValue(70)
+        window.update_progress()
+        self.assertEqual(window.canvas.word_position_ms,10400)
+        window.close();window.deleteLater()
+
+    def test_overlapping_word_lines_are_both_rendered(self):
+        from app.karaoke_window import KaraokeCanvas
+        canvas=KaraokeCanvas();canvas.resize(640,360)
+        canvas.lines=['AAAA','BBBB'];canvas.synced=True;canvas.progress=0;canvas.word_position_ms=1950
+        canvas.word_segments=[[{'text':'AAAA','start_ms':1000,'end_ms':2100,'source':'model'}],
+                              [{'text':'BBBB','start_ms':1900,'end_ms':2400,'source':'estimated'}]]
+        canvas.show();canvas.grab()
+        # Both current and upcoming lines have timed drawing cache entries.
+        states=[key[-2] for key in canvas._lyric_cache if key[-2] is not None]
+        self.assertEqual(len(states),2)
+        canvas.close();canvas.deleteLater()
+
+    def test_word_result_updates_source_and_exports_separately(self):
+        folder=assets_dir(self.controller.workspace,'song'); folder.mkdir(parents=True,exist_ok=True)
+        original='[00:01.00]君の歌\n'
+        (folder/'local.lrc').write_text(original,encoding='utf8')
+        (folder/'word_lyrics.lrc').write_text('[00:01.00]<00:01.00>君の歌<00:02.00>\n',encoding='utf8')
+        data={'schema_version':1,'audio_duration_ms':5000,'lines':[{'text':'君の歌','hint_start_ms':1000,
+              'segments':[{'text':'君の歌','start_ms':1000,'end_ms':2000,'source':'estimated'}]}]}
+        (folder/'word_lyrics.json').write_text(json.dumps(data,ensure_ascii=False),encoding='utf8')
+        save_lyric_state(self.controller.workspace,'song',{'source':'word','word_base_source':'local','offsets':{}})
+        self.dialog._word_lyrics_updated('song',True,'ok')
+        self.assertEqual(self.dialog.source.currentData(),'word')
+        self.assertTrue(self.dialog.word_export.isEnabled())
+        export=folder/'copy.lrc'
+        with patch('app.lyrics_dialog.QFileDialog.getSaveFileName',return_value=(str(export),'LRC')):
+            self.dialog.export_word_lrc()
+        self.assertEqual(export.read_text(encoding='utf8'),(folder/'word_lyrics.lrc').read_text(encoding='utf8'))
+        with patch('app.lyrics_dialog.QFileDialog.getSaveFileName',return_value=(str(folder/'local.lrc'),'LRC')), \
+             patch('app.lyrics_dialog.QMessageBox.warning') as warning:
+            self.dialog.export_word_lrc()
+        warning.assert_called_once()
+        self.assertEqual((folder/'local.lrc').read_text(encoding='utf8'),original)
+
+    def test_word_result_warns_wrong_language_and_regeneration_needs_confirmation(self):
+        folder=assets_dir(self.controller.workspace,'song'); folder.mkdir(parents=True,exist_ok=True)
+        data={'language':'zh','lines':[{'text':'君のことを歌う'}]}
+        (folder/'word_lyrics.json').write_text(json.dumps(data,ensure_ascii=False),encoding='utf8')
+        self.controller.queue_word_lyrics=Mock()
+        self.dialog._refresh_word_status()
+        self.assertIn('日文',self.dialog.word_status.text())
+        self.assertIn('重新產生',self.dialog.word_button.text())
+        from PySide6.QtWidgets import QMessageBox
+        with patch('app.lyrics_dialog.QMessageBox.question',return_value=QMessageBox.StandardButton.No):
+            self.dialog._request_word_lyrics()
+        self.controller.queue_word_lyrics.assert_not_called()
+        with patch('app.lyrics_dialog.QMessageBox.question',return_value=QMessageBox.StandardButton.Yes):
+            self.dialog._request_word_lyrics()
+        self.controller.queue_word_lyrics.assert_called_once_with(['song'],replace_existing=True)
+        self.assertTrue((folder/'word_lyrics.json').exists())
 
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 """Separate karaoke display driven by the consumer window's existing player."""
 
 from app.i18n import t
+from app.plugins.word_lyrics.colors import DEFAULT_WORD_HIGHLIGHT_COLOR, word_highlight_color
 from pathlib import Path
 import math
 import random
@@ -85,6 +86,10 @@ class KaraokeCanvas(QWidget):
         self.ui_scale = None  # set for resolution-independent sizing (1.0 = 1280x720 look)
         self.center_ratio = 5 / 6
         self.highlight_color = "#ffffff"
+        self.word_highlight_color = DEFAULT_WORD_HIGHLIGHT_COLOR
+        self.word_segments = None
+        self.word_position_ms = 0
+        self.word_source_colors = False
         self.setMinimumSize(640, 360)
 
     def visible_line_indices(self):
@@ -242,7 +247,15 @@ class KaraokeCanvas(QWidget):
             bounds.moveTop(round(y - line_height / 2))
             bounds.setHeight(line_height)
             highlighted = index == center_index
-            key = (text, bounds.width(), line_height, font.pixelSize(), highlighted, self.highlight_color)
+            word_line = None
+            if self.word_segments and index < len(self.word_segments):
+                segments = self.word_segments[index]
+                if highlighted or (index == center_index + 1 and segments and segments[0]['start_ms'] <= self.word_position_ms):
+                    word_line = segments
+            word_state = None
+            if word_line:
+                word_state = tuple((max(0, min(100, round((self.word_position_ms - token['start_ms']) * 100 / (token['end_ms'] - token['start_ms'])))), token['source']) for token in word_line)
+            key = (text, bounds.width(), line_height, font.pixelSize(), highlighted, self.highlight_color, self.word_highlight_color, word_state, self.word_source_colors)
             pix = self._lyric_cache.get(key)
             if pix is None:
                 if len(self._lyric_cache) >= 256:
@@ -260,8 +273,23 @@ class KaraokeCanvas(QWidget):
                 for dx, dy in ((-3, -3), (0, -3), (3, -3), (-3, 0), (3, 0),
                                (-3, 3), (0, 3), (3, 3), (0, 5)):
                     ink.drawText(local.translated(dx, dy), Qt.AlignmentFlag.AlignCenter, text)
-                ink.setPen(QColor(self.highlight_color) if highlighted else QColor("#d7e1ea"))
+                ink.setPen(QColor("#d7e1ea") if word_line else QColor(self.highlight_color) if highlighted else QColor("#d7e1ea"))
                 ink.drawText(local, Qt.AlignmentFlag.AlignCenter, text)
+                if word_line:
+                    metrics = QFontMetrics(line_font)
+                    x = local.center().x() - metrics.horizontalAdvance(text) / 2
+                    prefix = ''
+                    for token, (percent, source) in zip(word_line, word_state):
+                        left = metrics.horizontalAdvance(prefix)
+                        prefix += token['text']
+                        width = metrics.horizontalAdvance(prefix) - left
+                        if percent > 0 and width > 0:
+                            color = ('#80e3b0' if source == 'model' else '#ffbf73') if self.word_source_colors else self.word_highlight_color
+                            ink.save()
+                            ink.setClipRect(QRectF(x + left, local.top(), width * percent / 100, local.height()))
+                            ink.setPen(QColor(color))
+                            ink.drawText(local, Qt.AlignmentFlag.AlignCenter, text)
+                            ink.restore()
                 ink.end()
                 self._lyric_cache[key] = pix
             painter.drawPixmap(bounds.left() - 6, bounds.top() - 6, pix)
@@ -814,7 +842,11 @@ class KaraokeWindow(QWidget):
         self.delay_ms = delay_ms
         self.canvas.synced = timeline is not None
         self.canvas.lines = timeline.lines if timeline else (lyrics.splitlines() if lyrics.strip() else [])
-        self.lyrics_status.setText(t('LRC 同步歌詞') if timeline is not None else
+        self.canvas.word_segments = getattr(timeline, 'segments', None)
+        self.canvas.word_source_colors = bool(getattr(self.controller, 'settings', {}).get('word_lyrics_source_colors', False))
+        self.canvas.word_highlight_color = word_highlight_color(getattr(self.controller, 'settings', {}).get('word_lyrics_highlight_color'))
+        self.timer.setInterval(50 if self.canvas.word_segments is not None else 250)
+        self.lyrics_status.setText(t('逐字歌詞') if self.canvas.word_segments is not None else t('LRC 同步歌詞') if timeline is not None else
                                    t('純文字歌詞') if self.canvas.lines else t('無歌詞'))
         self.canvas._lyric_cache.clear()
         self.images = list(dict.fromkeys(images))
@@ -863,7 +895,12 @@ class KaraokeWindow(QWidget):
             base = self._base_progress()
             progress = math.floor(max(0.0, min(len(self.canvas.lines) - 1,
                 self.anchor_scroll + (base - self.anchor_base) * self.speed + self.offset_lines))) if self.canvas.lines else 0
-        if progress != self.canvas.progress:
+        word_changed = False
+        if self.canvas.word_segments:
+            word_position = round((self.controller.player.position() - self.delay_ms) * self.playback_speed)
+            word_changed = word_position != self.canvas.word_position_ms
+            self.canvas.word_position_ms = word_position
+        if progress != self.canvas.progress or word_changed:
             self.canvas.progress = progress
             self.canvas.update()
 

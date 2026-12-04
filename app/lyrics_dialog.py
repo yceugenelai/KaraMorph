@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
     QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget)
 
 from app.karaoke_assets import read_lyrics, save_lyrics, shared_images_dir, song_images_dir
-from app.lyrics import assets_dir, load_lyric_state, parse_lrc, save_lyric_state
+from app.lyrics import assets_dir, load_lyric_state, parse_lrc, parse_word_lyrics, save_lyric_state
 from app.image_assets_widget import ImageAssetsWidget
 from app.lyrics_sync import LyricSyncEditor
 
@@ -50,7 +50,8 @@ class LyricsDialog(QDialog):
         self.tabs.addTab(self.lyrics_page, t('歌詞'))
         self.source = QComboBox()
         for title, key in [(t('人工純文字'), 'manual'), (t('LRCLIB 同步'), 'lrclib'),
-                           (t('下載純文字'), 'downloaded'), (t('本機 LRC'), 'local')]:
+                           (t('下載純文字'), 'downloaded'), (t('本機 LRC'), 'local'),
+                           (t('逐字歌詞'), 'word')]:
             self.source.addItem(title, key)
         lyrics_layout.addWidget(QLabel(t('播放歌詞來源（同一首歌的各版本共用；下載不覆蓋人工內容）')))
         lyrics_layout.addWidget(self.source)
@@ -111,6 +112,24 @@ class LyricsDialog(QDialog):
         self.sync = LyricSyncEditor(song.get('path', ''), self._sync_source_text, self._apply_synced_lrc,
                                     output_device=self._output_device)
         self.lyric_tabs.addTab(self.sync, t('歌詞調整'))
+        word_page = QWidget()
+        word_layout = QVBoxLayout(word_page)
+        word_hint = QLabel(t('使用已儲存的逐行 LRC 與分離人聲產生逐字歌詞。完成後自動切換播放來源；原歌詞會保留。'))
+        word_hint.setWordWrap(True)
+        word_layout.addWidget(word_hint)
+        self.word_status = QLabel()
+        self.word_status.setWordWrap(True)
+        word_layout.addWidget(self.word_status)
+        self.word_button = QPushButton(t('產生逐字歌詞'))
+        self.word_button.clicked.connect(self._request_word_lyrics)
+        word_layout.addWidget(self.word_button)
+        self.word_export = QPushButton(t('匯出逐字 LRC'))
+        self.word_export.clicked.connect(self.export_word_lrc)
+        word_layout.addWidget(self.word_export)
+        word_layout.addStretch(1)
+        self.lyric_tabs.addTab(word_page, t('產生逐字歌詞'))
+        signal = getattr(self.controller, 'word_lyrics_updated', None)
+        if signal is not None: signal.connect(self._word_lyrics_updated)
         self.lyric_tabs.currentChanged.connect(lambda _: self.sync.setFocus() if self.lyric_tabs.currentWidget() is self.sync else None)
         self.finished.connect(self.sync.dispose)
         self.images = ImageAssetsWidget(self.workspace, song_id, song,
@@ -152,6 +171,7 @@ class LyricsDialog(QDialog):
         self.manual.setPlainText(read_lyrics(self.workspace, song_id))
         local_path = assets_dir(self.workspace, song_id) / 'local.lrc'
         self.local.setPlainText(local_path.read_text(encoding='utf-8-sig') if local_path.is_file() else '')
+        self._refresh_word_status()
         cached = self.state.get('lrclib', {})
         if cached:
             self.status.setText(t('已保存：{p0} · {p1}（ID {p2}）', p0=cached.get('trackName', ''), p1=cached.get('artistName', ''), p2=cached.get('id', '')))
@@ -171,6 +191,57 @@ class LyricsDialog(QDialog):
             return self.local.toPlainText()
         field, name = ('syncedLyrics', 'lrclib.lrc') if key == 'lrclib' else ('plainLyrics', 'lrclib.txt')
         return (self.chosen.get(field) or '') if self.chosen else saved(name)
+
+    def _word_lyrics_updated(self, song_id, ok, detail):
+        if song_id != self.song_id:
+            return
+        if ok:
+            self.state = load_lyric_state(self.workspace, self.song_id)
+            self.source.setCurrentIndex(self.source.findData('word'))
+            self._refresh_word_status()
+            self.word_status.setText(detail + '\n' + self.word_status.text())
+        else:
+            self.word_status.setText(detail)
+
+    def _refresh_word_status(self):
+        folder = assets_dir(self.workspace, self.song_id)
+        result = folder/'word_lyrics.json'
+        self.word_export.setEnabled((folder/'word_lyrics.lrc').is_file())
+        self.word_button.setText(t('重新產生逐字歌詞') if result.is_file() or (folder/'word_lyrics.lrc').is_file() else t('產生逐字歌詞'))
+        if not result.is_file():
+            self.word_status.setText(t('尚未產生逐字歌詞。'))
+            return
+        try:
+            from app.plugins.word_lyrics.assets import detect_language
+            data = json.loads(result.read_text(encoding='utf-8'))
+            language = data.get('language', '')
+            names = {'ja':t('日文'), 'en':t('英文'), 'zh':t('中文')}
+            message = t('已產生逐字歌詞，模型語言：{p0}', p0=names.get(language, language or '?'))
+            inferred = detect_language(data.get('lines', []))
+            if inferred and language and inferred != language:
+                message += '\n' + t('歌詞可能是{p0}，與產生時的語言不同；可先調整設定再重新產生。', p0=names[inferred])
+            self.word_status.setText(message)
+        except (OSError, ValueError, TypeError, AttributeError):
+            self.word_status.setText(t('逐字歌詞資料無法讀取。'))
+
+    def _request_word_lyrics(self):
+        exists = any((assets_dir(self.workspace, self.song_id)/name).exists() for name in ('word_lyrics.json', 'word_lyrics.lrc'))
+        if exists and QMessageBox.question(self, t('重新產生逐字歌詞'),
+                t('重新產生成功後會取代舊結果；失敗時保留原結果。繼續嗎？')) != QMessageBox.StandardButton.Yes:
+            return
+        self.controller.queue_word_lyrics([self.song_id], replace_existing=exists)
+
+    def export_word_lrc(self):
+        source = assets_dir(self.workspace, self.song_id)/'word_lyrics.lrc'
+        filename, _ = QFileDialog.getSaveFileName(self, t('匯出逐字 LRC'), '', 'LRC (*.lrc)')
+        if filename:
+            try:
+                folder = assets_dir(self.workspace, self.song_id)
+                if Path(filename).resolve() in {(folder/name).resolve() for name in ('local.lrc', 'lrclib.lrc', 'lyrics.txt', 'lrclib.txt')}:
+                    raise ValueError(t('不能覆寫原本的歌詞來源。'))
+                Path(filename).write_text(source.read_text(encoding='utf-8-sig'), encoding='utf-8')
+            except (OSError, UnicodeError, ValueError) as error:
+                QMessageBox.warning(self, t('匯出失敗'), str(error))
 
     def _apply_synced_lrc(self, text):
         self.local.setPlainText(text)
@@ -332,7 +403,11 @@ class LyricsDialog(QDialog):
         source = self.source.currentData()
         folder = assets_dir(self.workspace, self.song_id)
         try:
-            if source == 'local':
+            if source == 'word':
+                path = folder/'word_lyrics.json'
+                if not path.is_file(): raise ValueError(t('尚未產生逐字歌詞。'))
+                parse_word_lyrics(json.loads(path.read_text(encoding='utf-8')))
+            elif source == 'local':
                 parse_lrc(self.local.toPlainText())
             elif source in {'lrclib', 'downloaded'}:
                 field, filename = ('syncedLyrics', 'lrclib.lrc') if source == 'lrclib' else ('plainLyrics', 'lrclib.txt')
