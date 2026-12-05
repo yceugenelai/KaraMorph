@@ -165,6 +165,36 @@
       "url": "https://raw.githubusercontent.com/TRvlvr/application_data/3826b05b570dbd4fbedbc807758803b35348ba1b/mdx_model_data/mdx_c_configs/config_vocals_mel_band_roformer_kim.yaml",
       "sha256": "32419582fa8c313199ab49be8f5cb2b5e3860769ca045b4788a960d72140cd39",
       "size": 968
+    },
+    {
+      "path": "models/character-motion/anime_detector.onnx",
+      "url": "https://huggingface.co/deepghs/anime_person_detection/resolve/e39c744c22432ad01f91dd254fe2b02c8d878b8c/person_detect_v1.1_n/model.onnx",
+      "sha256": "6fcdfc6af18b3a26aca62aad0e00faffbeea23413abf868808d2d98d399999c9",
+      "size": 12102560
+    },
+    {
+      "path": "models/character-motion/selfie.onnx",
+      "url": "https://huggingface.co/onnx-community/mediapipe_selfie_segmentation/resolve/be49485c8e027524be38591817fc5cd31bd9d00e/onnx/model.onnx",
+      "sha256": "3241ac4ad8aa35bdaf33946776db29f7c283a413aa0b0dacb9483594b4531aad",
+      "size": 462352
+    },
+    {
+      "path": "models/character-motion/anime.onnx",
+      "url": "https://huggingface.co/skytnt/anime-seg/resolve/976cbb9ba61600e0993d1ee2a8a247ae05d183ee/isnetis.onnx",
+      "sha256": "f15622d853e8260172812b657053460e20806f04b9e05147d49af7bed31a6e99",
+      "size": 176069933
+    },
+    {
+      "path": "models/character-motion/pose_landmarker_lite.task",
+      "url": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+      "sha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+      "size": 5777746
+    },
+    {
+      "path": "models/character-motion/ssd_mobilenet_v2_float16.tflite",
+      "url": "https://storage.googleapis.com/mediapipe-models/object_detector/ssd_mobilenet_v2/float16/1/ssd_mobilenet_v2.tflite",
+      "sha256": "ee21e12bfdc464100c6008c865ab8294f6a04162e6ed2e11986f1175b02cfab2",
+      "size": 5918749
     }
   ],
   "license_sources": {

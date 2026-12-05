@@ -1,10 +1,11 @@
 import unittest
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
-from app.depth_motion import select_mask, strip_offset
+from app.depth_motion import select_mask, strip_offset, pose_control_vectors
 from app.depth_cache import lookup, remember
 from app.depth_settings import LEGACY_MASK_OPTIONS, depth_settings, mask_cache_suffix, mask_options
 
@@ -40,6 +41,32 @@ class DepthMotionTests(unittest.TestCase):
             self.assertLessEqual(abs(y), 12 * .4)
         self.assertEqual(strip_offset(1000, .5, strength=0), (0, 0))
 
+    def test_pose_motion_obeys_strength_speed_and_depth_bounds(self):
+        points = [[.5, .5, 1., 0.], [.4, .6, .65, 1.]]
+        self.assertTrue(all(x == 0 and y == 0 for _, _, x, y in
+                            pose_control_vectors(1800, points, strength=0)))
+        slow = pose_control_vectors(1800, points, strength=.3, speed=.1)
+        fast = pose_control_vectors(1800, points, strength=.3, speed=.8)
+        self.assertNotEqual(slow, fast)
+        double = pose_control_vectors(1800, points, strength=.6, speed=.1)
+        for a, b in zip(slow, double):
+            self.assertAlmostEqual(b[2], a[2] * 2)
+            self.assertAlmostEqual(b[3], a[3] * 2)
+        for time in range(0, 120000, 197):
+            for _, _, x, y in pose_control_vectors(time, points, strength=.3):
+                self.assertLessEqual(abs(x), 32 * .3)
+                self.assertLessEqual(abs(y), 12 * .3)
+
+    def test_head_and_hands_can_move_in_different_directions(self):
+        points = [[.5, .3, 1., 0.], [.3, .6, .65, 1.], [.7, .6, .65, 2.]]
+        previous = pose_control_vectors(2000, points)
+        current = pose_control_vectors(3000, points)
+        head_dx = current[0][2] - previous[0][2]
+        left_dy = current[1][3] - previous[1][3]
+        right_dy = current[2][3] - previous[2][3]
+        self.assertNotEqual(head_dx, 0)
+        self.assertLess(left_dy * right_dy, 0)
+
     def test_soft_mask_and_expansion_are_configurable(self):
         depth = np.full((270, 480), .1, dtype=np.float32)
         depth[80:190, 150:330] = .7
@@ -74,6 +101,33 @@ class DepthMotionTests(unittest.TestCase):
     def test_invalid_settings_use_safe_defaults(self):
         self.assertEqual(depth_settings({'depth_minimum': 90, 'depth_maximum': 2})['maximum'], 70)
         self.assertEqual(depth_settings({'depth_strength': 'bad'})['strength'], 30)
+
+    def test_character_cache_invalidates_model_changes_and_missing_pose_assets(self):
+        from app.character_motion import FILES
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model, cache, character = root / 'model', root / 'cache', root / 'character'
+            model.mkdir(); cache.mkdir(); character.mkdir()
+            for name in ('config.json', 'preprocessor_config.json', 'model.safetensors'):
+                (model / name).write_bytes(b'depth')
+            for name in FILES:
+                (character / name).write_bytes(name.encode())
+            image, mask = root / 'photo.png', cache / 'mask.png'
+            image.write_bytes(b'image'); mask.write_bytes(b'mask')
+            background, foreground = cache / 'bg.png', cache / 'fg.png'
+            background.write_bytes(b'bg'); foreground.write_bytes(b'fg')
+            result = {'mask': str(mask), 'method': 'character_pose',
+                      'pose_background': str(background), 'pose_foreground': str(foreground)}
+            with patch('app.depth_cache.character_directory', side_effect=lambda _model, settings:
+                       character if settings.get('background_character_motion', True) else None):
+                remember(cache, image, model, {}, result)
+                self.assertEqual(lookup(cache, image, model, {'depth_strength': 90}), result)
+                self.assertIsNone(lookup(cache, image, model, {'background_character_motion': False}))
+                foreground.unlink()
+                self.assertIsNone(lookup(cache, image, model, {}))
+                foreground.write_bytes(b'fg')
+                (character / FILES[0]).write_bytes(b'different model')
+                self.assertIsNone(lookup(cache, image, model, {}))
 
     def test_new_defaults_preserve_historical_cache_identity(self):
         options = depth_settings({})

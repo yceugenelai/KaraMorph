@@ -58,3 +58,30 @@ def strip_offset(elapsed_ms, y_fraction, strength=0.3, speed=0.4):
     y = (math.sin(phase * 1.5 + y_fraction * 3) * .7 +
          math.sin(phase * .47 - y_fraction * 5) * .3) * 12 * strength
     return x, y
+
+
+def pose_control_vectors(elapsed_ms, points, strength=0.3, speed=0.4):
+    """Move head and wrists in distinct directions within the strip-motion bounds.
+
+    The stored phase identifies the controls produced by character_motion:
+    0 = nose/head, 1 = left wrist, 2 = right wrist. Existing cached points
+    retain their meaning and do not need to be regenerated.
+    """
+    phase = elapsed_ms / 1000 * (.15 + speed * .5)
+    vectors = []
+    for px, py, factor, offset in points:
+        horizontal = (math.sin(phase * 2.2 + offset) * .7 +
+                      math.sin(phase * .61 - offset) * .3)
+        vertical = (math.sin(phase * 1.5 + offset) * .7 +
+                    math.sin(phase * .47 - offset) * .3)
+        if offset == 1.0:  # Left hand: mostly vertical, slight opposite horizontal sway.
+            horizontal *= -.35
+        elif offset == 2.0:  # Right hand: vertical motion in the opposite direction.
+            horizontal *= .35
+            vertical *= -1
+        else:  # Head: mostly horizontal, with a small vertical component.
+            vertical *= .25
+        x = horizontal * 32 * strength * factor
+        y = vertical * 12 * strength * factor
+        vectors.append((px, py, x, y))
+    return vectors

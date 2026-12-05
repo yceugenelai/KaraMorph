@@ -714,6 +714,10 @@ class ConsumerWindow(QMainWindow):
         self.background_depth_motion.setChecked(bool(self.settings.get('background_depth_motion', True)))
         self.background_depth_motion.setToolTip(t('使用本機深度模型產生局部動畫；模型不可用時使用原本的背景動作。'))
         animation_form.addRow(self.background_depth_motion)
+        self.background_character_motion = QCheckBox(t('優先使用人物遮罩與骨架動畫（實驗）'))
+        self.background_character_motion.setChecked(bool(self.settings.get('background_character_motion', True)))
+        self.background_character_motion.setToolTip(t('需在模型與元件管理準備人物背景動畫模型；未準備或無有效人物時使用深度動畫。'))
+        animation_form.addRow(self.background_character_motion)
         from app.depth_settings import depth_settings
         options = depth_settings(self.settings)
         self.depth_fields = {}
@@ -1149,6 +1153,7 @@ class ConsumerWindow(QMainWindow):
         self.centralWidget().setTabVisible(self.centralWidget().indexOf(self.guitar),self.guitar_enabled.isChecked())
         self.settings.update({'depth_' + key: field.value() for key, field in self.depth_fields.items()})
         self.settings['depth_solid'] = self.depth_solid.isChecked()
+        self.settings['background_character_motion'] = self.background_character_motion.isChecked()
         self.settings['image_receiver_percent'] = self.image_receiver_percent.value()
         self.settings['ui_language'] = self.ui_language.currentData()
         self._apply_output_device()

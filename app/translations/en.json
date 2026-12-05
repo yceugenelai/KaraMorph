@@ -1,4 +1,11 @@
 {
+  "人物背景動畫模型（MIT／Apache-2.0，約 191 MiB）": "Character background animation models (MIT / Apache-2.0, approx. 191 MiB)",
+  "人物背景動畫": "Character background animation",
+  "優先使用人物遮罩與骨架動畫（實驗）": "Prefer character masks and pose animation (experimental)",
+  "需在模型與元件管理準備人物背景動畫模型；未準備或無有效人物時使用深度動畫。": "Prepare character animation models in Model and component management. Depth animation is used when models or valid people are unavailable.",
+  "背景：人物骨架動畫": "Background: character pose animation",
+  "背景：人物遮罩動畫": "Background: character mask animation",
+  "背景：深度動畫 · 人物處理失敗": "Background: depth animation · character processing failed",
   "小": "Subtle",
   "適中": "Moderate",
   "明顯": "Strong",

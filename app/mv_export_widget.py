@@ -625,6 +625,11 @@ class MvExportWidget(QWidget):
         pending = self._pending_export
         checked = lookup_depth(ROOT / '.app_data/cache/depth-motion', image,
                                ROOT / 'models/depth/Depth-Anything-V2-Small-hf', pending['settings'])
+        # A failed optional character step may use a fresh depth result for this
+        # export, but must not persist it as a character cache hit.
+        if (not checked and result.get('character_error') and result.get('source_unchanged') and
+                Path(result.get('mask', '')).resolve().parent == (ROOT / '.app_data/cache/depth-motion').resolve()):
+            checked = result
         if not checked or checked.get('mask') != result.get('mask') or QImage(checked['mask']).isNull():
             self._depth_prepare_failed(image, t('圖片、模型或快取已變更，或遮罩無法讀取。'))
             return

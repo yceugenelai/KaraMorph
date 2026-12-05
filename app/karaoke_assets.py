@@ -47,6 +47,10 @@ class DepthMotionTask(QObject):
                            '--landscape-expand', str(options['landscape_expand'])]
         if not options['solid']:
             args.append('--soft-mask')
+        from app.depth_cache import character_directory
+        character = character_directory(self.model, self.settings)
+        if character:
+            args += ['--character-model', str(character)]
         self.process.start(str(self.python), args)
 
     def _timed_out(self):

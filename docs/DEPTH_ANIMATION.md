@@ -6,12 +6,15 @@ Back to the [README](../README.md)
 
 Depth estimation picks part of a still background image to drift slowly during karaoke or MV export, instead of leaving it fully static. This is an experimental, heuristic effect, and quality varies with the image.
 
+An optional character mode first detects people and anime characters. Reliable head and hand pose points drive local movement in different directions, using the same strength and speed settings; a person mask without pose uses the existing depth motion. If models or usable people are unavailable, the depth method remains the fallback.
+
 <!-- TODO screenshot: singing window header showing the background mode / processing state -->
 
 ## Set up
 
 1. In **Settings → Model and component management**, select **Depth background animation** and download (or repair/import) the Depth Anything V2 Small weights (about 100 MB, Apache-2.0 per its [model card](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf)). Deselect other models you don't need.
 2. Prepare the styling runtime; the ACE-Step model itself isn't required. Expand **Background animation settings**, enable **Gentle background motion** and **Depth background animation (experimental)**, and save. (New settings enable depth animation by default.)
+3. To use character motion, select **Character background animation models** in model management and download approximately 191 MiB of models. **Prefer character masks and pose animation** is enabled by default. For an older installation, update the styling runtime in **Settings → Manage installation** first. Restart playback or prepare the images again after installing the models.
 
 ## Using it while singing
 
@@ -40,7 +43,7 @@ Results are cached in `.app_data/cache/depth-motion`. Each new image needs its o
 | Landscape mask expansion | 4 px |
 | Solid masks | Enabled |
 
-Changing **strength** or **speed** reuses existing masks. Changing **coverage**, **expansion** or **solid masks** requires re-preparing the affected images.
+Changing **strength** or **speed** reuses existing masks. Changing **coverage**, **expansion**, **solid masks** or the character-animation setting requires re-preparing the affected images. Character masks are solid; pose mode also caches an inpainted background and a person layer.
 
 ## Using it in an MV export
 
@@ -48,6 +51,6 @@ Enable **Use depth background animation** in the MV export settings; add **Image
 
 ## Limitations
 
-This is a heuristic, not true scene understanding — it can select the wrong region, move the ground, or leave ghosting. It uses CUDA when available, otherwise CPU, so first-time processing can affect performance; prepare images ahead of time or disable the feature if playback feels affected.
+Detection can miss or duplicate people, mistake animals for people, and estimate poses incorrectly, especially in anime or groups. Inpainting and mask edges can create artifacts. Character preprocessing uses CPU; depth estimation prefers CUDA. First-time processing and high-resolution playback can be slow, so consider preprocessing images.
 
 See [Backgrounds](BACKGROUNDS.md) for where background images come from and how rotation works.
