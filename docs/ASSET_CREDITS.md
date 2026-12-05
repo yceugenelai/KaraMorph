@@ -23,9 +23,8 @@ Google's [image-generation documentation](https://ai.google.dev/gemini-api/docs/
 
 ## App screenshots — source confirmed, updated captures and lyric-version notes
 
-- `docs/images/{en,zh-TW,ja}/readme-processing.png` and `readme-singing.png`: KaraMorph UI captures generated on 2026-11-16 with demo fixture data (silent audio, no user library), once per README language so the interface text matches the README. The singing captures use `assets/backgrounds/bg5.jpg`, which has its own provenance above. The remaining screenshots under `docs/images/<language>/` are generated the same way for the feature guides.
-
-The singing captures show Amazing Grace and lines from John Newton’s original English lyrics. The processing captures list Amazing Grace and three public-domain/traditional titles used only as demo names; no audio or lyrics for them are distributed in this source export.
+- The processing, playlist, lyric, settings, and guitar screenshots updated on 2026-12-05 were captured with `scripts/capture_docs.py` using fictional song names, original fixture lyrics, synthetic chord data, and silent audio. They do not use the user's library.
+- `docs/images/{en,zh-TW,ja}/readme-singing.png` retains the 2026-11-16 Amazing Grace capture, with John Newton’s original English lyrics and `assets/backgrounds/bg5.jpg`. Other unchanged feature screenshots retain their previous demo content. No recording is distributed.
 
 ## Repository license scope
 

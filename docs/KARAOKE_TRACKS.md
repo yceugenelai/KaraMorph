@@ -12,8 +12,8 @@ KaraMorph separates your own songs into vocals and backing, producing a "Backing
 
 1. Choose your music folder in **Settings**, then click **Reload songs** in **Songs** to list your songs.
 2. Check one or more songs and click **Separate vocals**. Songs that are already separated are skipped.
-3. When it finishes, expand the song to find **Backing only**. Click **Add to playlist** to sing it in **Sing**.
-4. You can also use **Add original to playlist** to sing the original recording.
+3. When it finishes, click **Add song** to add the backing track to **Sing**. The button is disabled until the backing is available.
+4. Expand the song to add the backing, original recording, or another version individually.
 
 ## Guide vocals
 

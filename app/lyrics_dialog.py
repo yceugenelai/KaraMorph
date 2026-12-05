@@ -15,6 +15,7 @@ from app.karaoke_assets import read_lyrics, save_lyrics, shared_images_dir, song
 from app.lyrics import assets_dir, load_lyric_state, parse_lrc, parse_word_lyrics, save_lyric_state
 from app.image_assets_widget import ImageAssetsWidget
 from app.lyrics_sync import LyricSyncEditor
+from app.word_lyrics_editor import WordLyricsEditor
 
 
 class LyricsDialog(QDialog):
@@ -112,26 +113,33 @@ class LyricsDialog(QDialog):
         self.sync = LyricSyncEditor(song.get('path', ''), self._sync_source_text, self._apply_synced_lrc,
                                     output_device=self._output_device)
         self.lyric_tabs.addTab(self.sync, t('歌詞調整'))
-        word_page = QWidget()
-        word_layout = QVBoxLayout(word_page)
+        self.word_page = QWidget()
+        word_layout = QVBoxLayout(self.word_page)
+        word_layout.setContentsMargins(0, 0, 0, 0)
         word_hint = QLabel(t('使用已儲存的逐行 LRC 與分離人聲產生逐字歌詞。完成後自動切換播放來源；原歌詞會保留。'))
         word_hint.setWordWrap(True)
         word_layout.addWidget(word_hint)
+        word_actions = QHBoxLayout()
+        self.word_button = QPushButton(t('產生逐字歌詞'))
+        self.word_button.clicked.connect(self._request_word_lyrics)
+        word_actions.addWidget(self.word_button)
+        self.word_export = QPushButton(t('匯出逐字 LRC'))
+        self.word_export.clicked.connect(self.export_word_lrc)
+        word_actions.addWidget(self.word_export)
+        word_actions.addStretch(1)
+        word_layout.addLayout(word_actions)
         self.word_status = QLabel()
         self.word_status.setWordWrap(True)
         word_layout.addWidget(self.word_status)
-        self.word_button = QPushButton(t('產生逐字歌詞'))
-        self.word_button.clicked.connect(self._request_word_lyrics)
-        word_layout.addWidget(self.word_button)
-        self.word_export = QPushButton(t('匯出逐字 LRC'))
-        self.word_export.clicked.connect(self.export_word_lrc)
-        word_layout.addWidget(self.word_export)
-        word_layout.addStretch(1)
-        self.lyric_tabs.addTab(word_page, t('產生逐字歌詞'))
+        self.word_editor = WordLyricsEditor(self.workspace, song_id, song.get('path', ''), controller.settings,
+                                            output_device=self._output_device)
+        word_layout.addWidget(self.word_editor, 1)
+        self.lyric_tabs.addTab(self.word_page, t('逐字歌詞'))
         signal = getattr(self.controller, 'word_lyrics_updated', None)
         if signal is not None: signal.connect(self._word_lyrics_updated)
-        self.lyric_tabs.currentChanged.connect(lambda _: self.sync.setFocus() if self.lyric_tabs.currentWidget() is self.sync else None)
+        self.lyric_tabs.currentChanged.connect(self._lyric_tab_changed)
         self.finished.connect(self.sync.dispose)
+        self.finished.connect(self.word_editor.dispose)
         self.images = ImageAssetsWidget(self.workspace, song_id, song,
                                         getattr(controller, 'image_search_registry', None), self,
                                         settings=controller.settings,
@@ -192,6 +200,21 @@ class LyricsDialog(QDialog):
         field, name = ('syncedLyrics', 'lrclib.lrc') if key == 'lrclib' else ('plainLyrics', 'lrclib.txt')
         return (self.chosen.get(field) or '') if self.chosen else saved(name)
 
+    def _lyric_tab_changed(self, _):
+        current = self.lyric_tabs.currentWidget()
+        if current is self.sync:
+            self.sync.setFocus()
+        elif self.sync.player:
+            self.sync.player.pause()
+        if current is not self.word_page and self.word_editor.player:
+            self.word_editor.player.pause()
+
+    def reject(self):
+        if self.word_editor.dirty and QMessageBox.question(
+                self, t('逐字調整'), t('逐字調整尚未儲存，要放棄變更嗎？')) != QMessageBox.StandardButton.Yes:
+            return
+        super().reject()
+
     def _word_lyrics_updated(self, song_id, ok, detail):
         if song_id != self.song_id:
             return
@@ -199,6 +222,8 @@ class LyricsDialog(QDialog):
             self.state = load_lyric_state(self.workspace, self.song_id)
             self.source.setCurrentIndex(self.source.findData('word'))
             self._refresh_word_status()
+            if not self.word_editor.dirty:
+                self.word_editor.reload()
             self.word_status.setText(detail + '\n' + self.word_status.text())
         else:
             self.word_status.setText(detail)
@@ -394,6 +419,8 @@ class LyricsDialog(QDialog):
         self.status.setText(t('已選取；按下方儲存後保存到本機。'))
 
     def save(self):
+        if self.word_editor.dirty and not self.word_editor.save():
+            return
         for editor in (self.images, self.shared_images):
             if editor.download_reply:
                 self.tabs.setCurrentWidget(self.images)

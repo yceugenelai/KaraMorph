@@ -73,13 +73,63 @@ class LyricsUiTests(unittest.TestCase):
     def test_lyrics_and_images_are_separate_and_preserve_edits(self):
         self.assertEqual(self.dialog.tabs.count(), 2)
         self.assertEqual(self.dialog.lyric_tabs.count(), 5)
-        self.assertEqual(self.dialog.lyric_tabs.tabText(4), '產生逐字歌詞')
+        self.assertEqual(self.dialog.lyric_tabs.tabText(4), '逐字歌詞')
+        self.assertIs(self.dialog.lyric_tabs.widget(4), self.dialog.word_page)
+        self.assertTrue(self.dialog.word_page.isAncestorOf(self.dialog.word_editor))
+        self.assertTrue(self.dialog.word_page.isAncestorOf(self.dialog.word_button))
+        self.assertTrue(self.dialog.word_page.isAncestorOf(self.dialog.word_export))
         self.assertEqual(self.dialog.images.tabs.count(), 4)
         self.dialog.manual.setPlainText('unsaved lyric')
         self.dialog.tabs.setCurrentWidget(self.dialog.images)
         self.assertEqual(self.dialog.tabs.currentWidget(), self.dialog.images)
         self.dialog.tabs.setCurrentWidget(self.dialog.lyrics_page)
         self.assertEqual(self.dialog.manual.toPlainText(), 'unsaved lyric')
+
+    def test_word_editor_changes_preview_and_saves_both_formats(self):
+        folder = assets_dir(self.controller.workspace, 'song')
+        folder.mkdir(parents=True, exist_ok=True)
+        data = {'schema_version': 1, 'audio_duration_ms': 5000, 'lines': [
+            {'text': 'abc', 'hint_start_ms': 1000, 'segments': [
+                {'text': 'a', 'start_ms': 1000, 'end_ms': 1300, 'source': 'model'},
+                {'text': 'bc', 'start_ms': 1500, 'end_ms': 2000, 'source': 'estimated'}]}]}
+        (folder/'word_lyrics.json').write_text(json.dumps(data), encoding='utf8')
+        (folder/'word_lyrics.lrc').write_text('old', encoding='utf8')
+        editor = self.dialog.word_editor
+        self.assertEqual(editor.preview.center_ratio, .5)
+        self.assertEqual(editor.preview.no_image_text, '')
+        editor.reload()
+        editor._set_times(0, 1100, 1400)
+        self.assertTrue(editor.dirty)
+        self.assertEqual(editor.timeline.segments[0][0]['start_ms'], 1100)
+        self.assertTrue(editor.save())
+        self.assertEqual(json.loads((folder/'word_lyrics.json').read_text(encoding='utf8'))['lines'][0]['segments'][0]['start_ms'], 1100)
+        self.assertIn('<00:01.10>a', (folder/'word_lyrics.lrc').read_text(encoding='utf8'))
+        editor._set_times(0, 1100, 2100)
+        self.assertFalse(editor.dirty)
+        self.assertEqual(editor.timeline.segments[0][0]['end_ms'], 1400)
+        editor._set_times(0, 1100, 1600)
+        self.assertEqual(editor.timeline.segments[0][1]['start_ms'], 1600)
+        editor.table.selectRow(1)
+        editor.split_segment()
+        self.assertEqual([item['text'] for item in editor.timeline.segments[0]], ['a', 'b', 'c'])
+        self.assertTrue(editor.save())
+
+    def test_word_editor_does_not_overwrite_external_changes(self):
+        folder = assets_dir(self.controller.workspace, 'song')
+        folder.mkdir(parents=True, exist_ok=True)
+        data = {'schema_version': 1, 'audio_duration_ms': 5000, 'lines': [
+            {'text': 'a', 'hint_start_ms': 1000, 'segments': [
+                {'text': 'a', 'start_ms': 1000, 'end_ms': 1300, 'source': 'model'}]}]}
+        (folder/'word_lyrics.json').write_text(json.dumps(data), encoding='utf8')
+        (folder/'word_lyrics.lrc').write_text('old', encoding='utf8')
+        editor = self.dialog.word_editor
+        editor.reload()
+        editor._set_times(0, 1100, 1400)
+        (folder/'word_lyrics.lrc').write_text('external', encoding='utf8')
+        with patch('app.word_lyrics_editor.QMessageBox.warning'):
+            self.assertFalse(editor.save())
+        self.assertEqual((folder/'word_lyrics.lrc').read_text(encoding='utf8'), 'external')
+        editor.dirty = False
 
     def test_shared_paste_routes_to_shared_gallery_and_save(self):
         from PySide6.QtCore import QMimeData
@@ -329,6 +379,7 @@ class LyricsUiTests(unittest.TestCase):
         self.dialog._word_lyrics_updated('song',True,'ok')
         self.assertEqual(self.dialog.source.currentData(),'word')
         self.assertTrue(self.dialog.word_export.isEnabled())
+        self.assertEqual(self.dialog.word_editor.line.count(), 1)
         export=folder/'copy.lrc'
         with patch('app.lyrics_dialog.QFileDialog.getSaveFileName',return_value=(str(export),'LRC')):
             self.dialog.export_word_lrc()
@@ -338,6 +389,14 @@ class LyricsUiTests(unittest.TestCase):
             self.dialog.export_word_lrc()
         warning.assert_called_once()
         self.assertEqual((folder/'local.lrc').read_text(encoding='utf8'),original)
+
+    def test_word_preview_pauses_only_after_leaving_combined_tab(self):
+        player = Mock()
+        with patch.object(self.dialog.word_editor, 'player', player):
+            self.dialog.lyric_tabs.setCurrentWidget(self.dialog.word_page)
+            player.pause.assert_not_called()
+            self.dialog.lyric_tabs.setCurrentWidget(self.dialog.manual)
+            player.pause.assert_called_once()
 
     def test_word_result_warns_wrong_language_and_regeneration_needs_confirmation(self):
         folder=assets_dir(self.controller.workspace,'song'); folder.mkdir(parents=True,exist_ok=True)

@@ -51,6 +51,127 @@ class Reply(QObject):
 
 
 class ConsumerUiTests(unittest.TestCase):
+    def test_add_song_uses_instrumental_and_requires_available_backing(self):
+        self.populate(1)
+        root = self.window.tree.topLevelItem(0)
+        assets_button = self.window.tree.itemWidget(root, 6)
+        self.assertEqual(assets_button.text(), '')
+        self.assertEqual(assets_button.accessibleName(), '素材')
+        with patch.object(self.window, 'edit_song_assets') as edit:
+            assets_button.click()
+            edit.assert_called_once_with('s0')
+        button = self.window.tree.itemWidget(root, 4).findChild(QPushButton)
+        self.assertEqual(button.text(), '加入歌')
+        self.assertFalse(button.isEnabled())
+        self.assertIn('分離人聲', button.toolTip())
+        self.assertEqual(self.window.queue.count(), 0)
+
+        backing = self.root/'backing.wav'
+        backing.touch()
+        save_catalog(self.window.workspace, 's0', {'separation':{'manifest':{'stems':{'instrumental':str(backing)}}}, 'variants':[]})
+        self.window.refresh_tree()
+        root = self.window.tree.topLevelItem(0)
+        button = self.window.tree.itemWidget(root, 4).findChild(QPushButton)
+        self.assertTrue(button.isEnabled())
+        button.click()
+        self.assertEqual(self.window.queue_items()[0]['variant_id'], 'instrumental')
+        self.assertIn('純伴奏', self.window.queue.item(0).text())
+
+        backing.unlink()
+        with patch('app.consumer.QMessageBox.warning') as warning:
+            button.click()
+        warning.assert_called_once()
+        self.assertEqual(self.window.queue.count(), 1)
+
+    def test_song_context_menu_adds_instrumental(self):
+        self.populate(1)
+        backing = self.root/'backing.wav'
+        backing.touch()
+        save_catalog(self.window.workspace, 's0', {'separation':{'manifest':{'stems':{'instrumental':str(backing)}}}, 'variants':[]})
+        self.window.refresh_tree()
+        item = self.window.tree.topLevelItem(0)
+        point = self.window.tree.visualItemRect(item).center()
+        def trigger_action():
+            menu = QApplication.activePopupWidget()
+            action = next(action for action in menu.actions() if action.text() == '加入歌')
+            action.trigger()
+            menu.close()
+        QTimer.singleShot(0, trigger_action)
+        self.window._context_menu(point)
+        self.assertEqual(self.window.queue_items()[0]['variant_id'], 'instrumental')
+
+    def test_initial_width_and_word_batch_icon_buttons(self):
+        self.window.show()
+        self.app.processEvents()
+        self.assertEqual(self.window.width(), 1160)
+        self.assertLessEqual(self.window.minimumSizeHint().width(), 900)
+        self.window.resize(800, 760)
+        self.app.processEvents()
+        self.assertLess(self.window.width(), 900)
+        for button in (self.window.batch_word_button, self.window.batch_regenerate_word_button,
+                       self.window.depth_prepare_button, self.window.batch_style_button):
+            self.assertEqual(button.text(), '')
+            self.assertFalse(button.icon().isNull())
+            self.assertTrue(button.toolTip())
+            self.assertEqual(button.accessibleName(), button.toolTip())
+
+    def test_queue_indicators_follow_song_and_selected_lyric_state(self):
+        from app.consumer import STATUS_ICONS_ROLE
+        self.populate(1)
+        self.window.add_to_queue('s0', 'original')
+        row = self.window.queue.item(0)
+        saved_item = dict(row.data(Qt.ItemDataRole.UserRole))
+        self.assertFalse(row.data(STATUS_ICONS_ROLE))
+        self.assertEqual(row.toolTip(), '')
+
+        folder = assets_dir(self.window.workspace, 's0')
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder/'local.lrc').write_text('[00:01.00]歌詞\n', encoding='utf8')
+        save_lyric_state(self.window.workspace, 's0', {'source':'local', 'offsets':{}})
+        self.window.refresh_tree()
+        self.assertIn('lyrics_sync', [badge[0] for badge in row.data(STATUS_ICONS_ROLE)])
+        self.assertIn('本機 LRC', row.toolTip())
+        self.assertTrue(all(line.startswith('• ') for line in row.toolTip().splitlines()))
+
+        data = {'schema_version':1, 'audio_duration_ms':5000, 'lines':[{'text':'歌詞',
+                'hint_start_ms':1000, 'segments':[{'text':'歌詞', 'start_ms':1000,
+                'end_ms':2000, 'source':'model'}]}]}
+        (folder/'word_lyrics.json').write_text(json.dumps(data, ensure_ascii=False), encoding='utf8')
+        self.window.refresh_tree()
+        self.assertIn('word_lyrics', [badge[0] for badge in row.data(STATUS_ICONS_ROLE)])
+        self.assertIn('已有逐字歌詞檔', row.toolTip())
+        save_lyric_state(self.window.workspace, 's0', {'source':'word','word_base_source':'local','offsets':{}})
+        audio = str(self.root/'original.mp3')
+        save_catalog(self.window.workspace, 's0', {'separation':{'manifest':{'stems':{'instrumental':audio}}},
+            'variants':[{'id':'style1', 'audio_path':audio, 'style_label':'Jazz'}]})
+        self.window.refresh_tree()
+        names = [badge[0] for badge in row.data(STATUS_ICONS_ROLE)]
+        self.assertIn('guide', names)
+        self.assertIn('word_lyrics', names)
+        self.assertIn('style', names)
+        self.assertNotIn('lyrics_sync', names)
+        self.assertIn('逐字歌詞', row.toolTip())
+        self.assertTrue(all(line.startswith('• ') for line in row.toolTip().splitlines()))
+        self.assertNotIn('同首歌曲各版本共用', row.toolTip())
+        self.assertEqual(row.data(Qt.ItemDataRole.UserRole), saved_item)
+        tree_row = self.window.tree.topLevelItem(0)
+        self.assertEqual(tree_row.text(2), '同步')
+        self.assertEqual(tree_row.data(2, STATUS_ICONS_ROLE)[0][0], 'word_lyrics')
+        self.assertIn('style', [badge[0] for badge in tree_row.data(1, STATUS_ICONS_ROLE)])
+        self.assertIn('風格版本：1', tree_row.toolTip(1))
+        self.assertTrue(all(line.startswith('• ') for line in tree_row.toolTip(2).splitlines()))
+        style_button = self.window.tree.itemWidget(tree_row, 5)
+        self.assertEqual(style_button.text(), '')
+        with patch.object(self.window, 'open_version_dialog') as open_dialog:
+            style_button.click()
+            open_dialog.assert_called_once_with(['s0'])
+        with patch.object(self.window, 'version_path', return_value=None):
+            self.window.refresh_queue_labels()
+        self.assertIn('warning', [badge[0] for badge in row.data(STATUS_ICONS_ROLE)])
+        self.assertIn('無法使用', row.toolTip())
+        self.window.queue.show()
+        self.window.queue.grab()
+
     def test_bottom_speed_buttons_sync_fine_slider_and_stop_at_limits(self):
         view = self.karaoke_fixture()
         self.window.set_live_effects = Mock()
@@ -256,11 +377,18 @@ class ConsumerUiTests(unittest.TestCase):
         self.assertEqual(self.window.tree.currentItem().data(0, Qt.ItemDataRole.UserRole), ('s0', 'v2'))
         root = self.window.tree.topLevelItem(0)
         self.assertTrue(root.isExpanded())
-        for column, width in ((4, 120), (5, 110), (6, 75)):
+        for column, width in ((4, 120),):
             button = self.window.tree.itemWidget(root, column).findChild(QPushButton)
             self.assertEqual(button.minimumWidth(), width)
             self.assertGreaterEqual(button.maximumWidth(), button.minimumSizeHint().width())
             self.assertEqual(button.height(), 32)
+        button = self.window.tree.itemWidget(root, 5)
+        self.assertEqual(button.size().width(), 36)
+        self.assertFalse(button.icon().isNull())
+        assets_button = self.window.tree.itemWidget(root, 6)
+        self.assertEqual(assets_button.size().width(), 36)
+        self.assertEqual(assets_button.toolTip(), '素材')
+        self.assertFalse(assets_button.icon().isNull())
 
     def test_all_selection_and_single_dialog_target_snapshot(self):
         self.populate(3)
@@ -1231,11 +1359,10 @@ class ConsumerUiTests(unittest.TestCase):
                     other.centralWidget().setCurrentIndex(1)
                     other.show()
                     self.app.processEvents()
-                    row = other.tree.itemWidget(other.tree.topLevelItem(0), 5)
-                    button = row.findChild(QPushButton)
-                    self.assertGreaterEqual(button.width(), button.minimumSizeHint().width())
-                    self.assertLessEqual(button.geometry().right(), row.width())
-                    self.assertGreaterEqual(other.tree.columnWidth(5), row.minimumSizeHint().width())
+                    button = other.tree.itemWidget(other.tree.topLevelItem(0), 5)
+                    self.assertEqual(button.width(), 36)
+                    self.assertFalse(button.icon().isNull())
+                    self.assertGreaterEqual(other.tree.columnWidth(5), button.width())
                     other.version_dialog.show()
                     self.app.processEvents()
                     for button in other.version_dialog.findChildren(QPushButton):

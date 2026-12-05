@@ -31,6 +31,42 @@ def result_hashes(folder):
     return tuple(hashes)
 
 
+def save_edits(workspace, song_id, data, expected_hashes):
+    """Save edited timings and their LRC together, without changing the selected source."""
+    from app.plugins.word_lyrics.export import build_line, timestamp
+    folder = assets_dir(workspace, song_id)
+    if result_hashes(folder) != expected_hashes:
+        raise ValueError(t('逐字歌詞在處理期間已變更，未套用結果'))
+    parse_word_lyrics(data)
+    duration = data['audio_duration_ms']
+    encoded = []
+    for line in data['lines']:
+        segments = line['segments']
+        encoded.append(build_line(line['text'], segments, duration) if segments else
+                       f"[{timestamp(line['hint_start_ms'])}]{line['text']}")
+    paths = [folder/WORD_JSON, folder/WORD_LRC]
+    previous = {path: path.read_bytes() if path.is_file() else None for path in paths}
+    temporary = [folder/(path.name + '.' + uuid.uuid4().hex + '.tmp') for path in paths]
+    changed = []
+    try:
+        temporary[0].write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
+        temporary[1].write_text('\n'.join(encoded) + '\n', encoding='utf-8')
+        for temp, path in zip(temporary, paths):
+            temp.replace(path)
+            changed.append(path)
+    except Exception:
+        for path in changed:
+            if previous[path] is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(previous[path])
+        raise
+    finally:
+        for temp in temporary:
+            temp.unlink(missing_ok=True)
+    return result_hashes(folder)
+
+
 def inputs(workspace, song_id):
     folder = assets_dir(workspace, song_id)
     state = load_lyric_state(workspace, song_id)

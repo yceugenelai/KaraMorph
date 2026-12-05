@@ -28,6 +28,16 @@ PATHS = {
     'fullscreen': '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
     'restore': '<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/>',
     'depth_ready': '<rect x="2.5" y="3.5" width="19" height="17" rx="2"/><circle cx="8" cy="8.5" r="1.2"/><path d="M4.5 17l5-5 3.5 3 2.5-2.5 4 4.5"/>',
+    'depth_prepare': '<rect x="2.5" y="3.5" width="19" height="17" rx="2"/><circle cx="8" cy="8.5" r="1.2"/><path d="M4.5 17l5-5 3.5 3 2.5-2.5 4 4.5M18 2v4M16 4h4"/>',
+    'style': '<path d="M8 17V6l9-2v10M8 8l9-2"/><ellipse cx="5.5" cy="18" rx="2.5" ry="1.8"/><ellipse cx="14.5" cy="15" rx="2.5" ry="1.8"/><path d="M20 2v4M18 4h4"/>',
+    'assets': '<path d="M3 6h7l2 2h9v11H3z"/><circle cx="8" cy="12" r="1"/><path d="M5 17l4-3 3 2 2-2 4 3"/>',
+    'lyrics': '<path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/>',
+    'lyrics_sync': '<path d="M4 4h14v16H4zM7 8h8M7 12h5M7 16h4"/><circle cx="17" cy="16" r="4.5"/><path d="M17 13.5v2.5l1.5 1"/>',
+    'word_lyrics': '<path d="M4 4h16v16H4zM7 8h10M7 12h4M13 12h4M7 16h10"/><path d="M7 19h4"/>',
+    'word_regenerate': '<path d="M4 4h12v12H4zM7 8h6M7 12h4M14 18a5 5 0 007-4M21 18v-4h-4"/>',
+    'cloud': '<path d="M6 18h12a4 4 0 000-8 6 6 0 00-11-1 4.5 4.5 0 00-1 9z"/>',
+    'warning': '<path d="M12 3L2.5 20h19zM12 9v5M12 17h.01"/>',
+    'in_progress': '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>',
 }
 
 

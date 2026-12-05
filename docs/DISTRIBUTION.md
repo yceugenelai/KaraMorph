@@ -18,6 +18,6 @@ The review checks CRC, exact current-source membership, source/notice/assets pre
 
 ## Before announcing
 
-The current cover-free processing capture and Amazing Grace original-English-lyrics capture were reviewed on 2026-10-07; their source and license scope are recorded in ASSET_CREDITS.md. If screenshots or assets change, review their embedded content again. Choose the public repository URL and release tag, and upload the verified ZIP, checksum, matching source ZIP and source checksum. Keep `LICENSE`, `THIRD_PARTY_NOTICES.md`, `docs/licenses/` and this document intact. The local packaging scripts do not publish remotely; the manually triggered GitHub Actions workflow creates a draft Release for testing before publication.
+Screenshot sources and license scope are recorded in ASSET_CREDITS.md. If screenshots or assets change, review their embedded content again. Choose the public repository URL and release tag, and upload the verified ZIP, checksum, matching source ZIP and source checksum. Keep `LICENSE`, `THIRD_PARTY_NOTICES.md`, `docs/licenses/` and this document intact. The local packaging scripts do not publish remotely; the manually triggered GitHub Actions workflow creates a draft Release for testing before publication.
 
 References: [uv MIT](https://github.com/astral-sh/uv/blob/0.12.21/LICENSE-MIT), [uv Apache-2.0](https://github.com/astral-sh/uv/blob/0.12.21/LICENSE-APACHE), [FFmpeg legal](https://www.ffmpeg.org/legal.html), [Qt licensing](https://doc.qt.io/qtforpython-6/licenses.html).
