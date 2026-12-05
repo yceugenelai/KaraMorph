@@ -4,6 +4,8 @@ The MIT license covers KaraMorph-owned code only. Preserve model notices under `
 
 ## Reviewed components
 
+- Optional word-timed lyrics downloads **Qwen3-ForcedAligner-0.6B** at revision `c7cbfc2048c462b0d63a45797104fc9db3ad62b7` and installs the `qwen-asr` package in `.runtime/word_lyrics`. Its [model card](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B) and [upstream repository](https://github.com/QwenLM/Qwen3-ASR) declare Apache-2.0. The lightweight application does not bundle these weights; preserve upstream notices when redistributing an initialized installation.
+
 - Optional guitar practice installs **LV-Chordia 1.1.0**, its bundled weights, and dependencies separately in `.runtime/guitar`. The package's [upstream project](https://github.com/openmirlab/lv-chordia) identifies its code and bundled weights as MIT; preserve applicable notices for the package, PyTorch and their dependencies when redistributing an initialized runtime. The lightweight application does not bundle the weights.
 
 - Optional depth background motion uses **Depth Anything V2 Small** Transformers weights, whose [official model card](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf) declares Apache-2.0. Only the pinned Small variant is used; other variants may have different terms. Weights are downloaded or imported separately, not included in the lightweight package.

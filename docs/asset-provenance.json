@@ -74,10 +74,10 @@
     },
     {
       "path": "docs/images/en/readme-processing.png",
-      "sha256": "93488fcac4d65d52c6c7fc9746d17fb3930105ab46cd256a983aef738a585ec3",
+      "sha256": "1b118b456b4fbd63ded19e0f60ea131fb474106548057b3ed8ea8e6b8fa9d93a",
       "provider_or_supplier": "KaraMorph project (generated for documentation)",
-      "method": "Offscreen capture of the KaraMorph UI with demo fixture data (Amazing Grace); localized per README language",
-      "source_evidence": "Generated 2026-11-16 and visually reviewed",
+      "method": "Offscreen capture using scripts/capture_docs.py and synthetic fixture data; localized per README language",
+      "source_evidence": "Generated 2026-12-05 and visually reviewed",
       "review_status": "generated_from_demo_fixture_no_user_library"
     },
     {
@@ -90,10 +90,10 @@
     },
     {
       "path": "docs/images/zh-TW/readme-processing.png",
-      "sha256": "6d555b46014ecd209e95ae8302a0f6348cbe27429d8f0ded3dfde73c1c2f4c26",
+      "sha256": "2c165f45d627be32ea5635d6e368b0dccf86d04ca0ef5c0fb3e03fdb28818a5f",
       "provider_or_supplier": "KaraMorph project (generated for documentation)",
-      "method": "Offscreen capture of the KaraMorph UI with demo fixture data (Amazing Grace); localized per README language",
-      "source_evidence": "Generated 2026-11-16 and visually reviewed",
+      "method": "Offscreen capture using scripts/capture_docs.py and synthetic fixture data; localized per README language",
+      "source_evidence": "Generated 2026-12-05 and visually reviewed",
       "review_status": "generated_from_demo_fixture_no_user_library"
     },
     {
@@ -106,10 +106,10 @@
     },
     {
       "path": "docs/images/ja/readme-processing.png",
-      "sha256": "b608572f1a538f1bd9aab29b38e5fd4ce9d68a54c4efbdb7ead2a01fb826ea72",
+      "sha256": "0f3ab8d354e911e9b7992203e6545ff918bf1a69d9152b1116bc2b80629d6d67",
       "provider_or_supplier": "KaraMorph project (generated for documentation)",
-      "method": "Offscreen capture of the KaraMorph UI with demo fixture data (Amazing Grace); localized per README language",
-      "source_evidence": "Generated 2026-11-16 and visually reviewed",
+      "method": "Offscreen capture using scripts/capture_docs.py and synthetic fixture data; localized per README language",
+      "source_evidence": "Generated 2026-12-05 and visually reviewed",
       "review_status": "generated_from_demo_fixture_no_user_library"
     },
     {
@@ -127,7 +127,7 @@
     "screenshots": "documentation captures; embedded content not relicensed"
   },
   "screenshot_review": {
-    "processing": "README captures regenerated from demo fixture data: no personal library, no album-cover thumbnails",
+    "processing": "README captures regenerated 2026-12-05 with fictional titles, silent audio and no user library or album covers",
     "singing": "README captures use assets/backgrounds/bg5.jpg and John Newton original English lyrics for Amazing Grace",
     "recording_distributed": false
   },

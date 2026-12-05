@@ -35,6 +35,7 @@ Can't find the song you want in the karaoke catalog? Want to hear a familiar son
 ### Optional plugins
 
 - **Guitar practice**: generate and edit chord charts aligned with lyrics, then play along with the original or separated backing. Disabled on new installations; enable and install it in Settings. [Details](docs/GUITAR.md)
+- **Word-timed lyrics (experimental)**: generate separate word-timed lyrics from line-timed LRC and separated vocals, individually or in a batch. Estimated timing needs review. [Details](docs/WORD_LYRICS.md)
 
 ## Tested environment
 

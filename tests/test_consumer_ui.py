@@ -51,6 +51,127 @@ class Reply(QObject):
 
 
 class ConsumerUiTests(unittest.TestCase):
+    def test_add_song_uses_instrumental_and_requires_available_backing(self):
+        self.populate(1)
+        root = self.window.tree.topLevelItem(0)
+        assets_button = self.window.tree.itemWidget(root, 6)
+        self.assertEqual(assets_button.text(), '')
+        self.assertEqual(assets_button.accessibleName(), '素材')
+        with patch.object(self.window, 'edit_song_assets') as edit:
+            assets_button.click()
+            edit.assert_called_once_with('s0')
+        button = self.window.tree.itemWidget(root, 4).findChild(QPushButton)
+        self.assertEqual(button.text(), '加入歌')
+        self.assertFalse(button.isEnabled())
+        self.assertIn('分離人聲', button.toolTip())
+        self.assertEqual(self.window.queue.count(), 0)
+
+        backing = self.root/'backing.wav'
+        backing.touch()
+        save_catalog(self.window.workspace, 's0', {'separation':{'manifest':{'stems':{'instrumental':str(backing)}}}, 'variants':[]})
+        self.window.refresh_tree()
+        root = self.window.tree.topLevelItem(0)
+        button = self.window.tree.itemWidget(root, 4).findChild(QPushButton)
+        self.assertTrue(button.isEnabled())
+        button.click()
+        self.assertEqual(self.window.queue_items()[0]['variant_id'], 'instrumental')
+        self.assertIn('純伴奏', self.window.queue.item(0).text())
+
+        backing.unlink()
+        with patch('app.consumer.QMessageBox.warning') as warning:
+            button.click()
+        warning.assert_called_once()
+        self.assertEqual(self.window.queue.count(), 1)
+
+    def test_song_context_menu_adds_instrumental(self):
+        self.populate(1)
+        backing = self.root/'backing.wav'
+        backing.touch()
+        save_catalog(self.window.workspace, 's0', {'separation':{'manifest':{'stems':{'instrumental':str(backing)}}}, 'variants':[]})
+        self.window.refresh_tree()
+        item = self.window.tree.topLevelItem(0)
+        point = self.window.tree.visualItemRect(item).center()
+        def trigger_action():
+            menu = QApplication.activePopupWidget()
+            action = next(action for action in menu.actions() if action.text() == '加入歌')
+            action.trigger()
+            menu.close()
+        QTimer.singleShot(0, trigger_action)
+        self.window._context_menu(point)
+        self.assertEqual(self.window.queue_items()[0]['variant_id'], 'instrumental')
+
+    def test_initial_width_and_word_batch_icon_buttons(self):
+        self.window.show()
+        self.app.processEvents()
+        self.assertEqual(self.window.width(), 1160)
+        self.assertLessEqual(self.window.minimumSizeHint().width(), 900)
+        self.window.resize(800, 760)
+        self.app.processEvents()
+        self.assertLess(self.window.width(), 900)
+        for button in (self.window.batch_word_button, self.window.batch_regenerate_word_button,
+                       self.window.depth_prepare_button, self.window.batch_style_button):
+            self.assertEqual(button.text(), '')
+            self.assertFalse(button.icon().isNull())
+            self.assertTrue(button.toolTip())
+            self.assertEqual(button.accessibleName(), button.toolTip())
+
+    def test_queue_indicators_follow_song_and_selected_lyric_state(self):
+        from app.consumer import STATUS_ICONS_ROLE
+        self.populate(1)
+        self.window.add_to_queue('s0', 'original')
+        row = self.window.queue.item(0)
+        saved_item = dict(row.data(Qt.ItemDataRole.UserRole))
+        self.assertFalse(row.data(STATUS_ICONS_ROLE))
+        self.assertEqual(row.toolTip(), '')
+
+        folder = assets_dir(self.window.workspace, 's0')
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder/'local.lrc').write_text('[00:01.00]歌詞\n', encoding='utf8')
+        save_lyric_state(self.window.workspace, 's0', {'source':'local', 'offsets':{}})
+        self.window.refresh_tree()
+        self.assertIn('lyrics_sync', [badge[0] for badge in row.data(STATUS_ICONS_ROLE)])
+        self.assertIn('本機 LRC', row.toolTip())
+        self.assertTrue(all(line.startswith('• ') for line in row.toolTip().splitlines()))
+
+        data = {'schema_version':1, 'audio_duration_ms':5000, 'lines':[{'text':'歌詞',
+                'hint_start_ms':1000, 'segments':[{'text':'歌詞', 'start_ms':1000,
+                'end_ms':2000, 'source':'model'}]}]}
+        (folder/'word_lyrics.json').write_text(json.dumps(data, ensure_ascii=False), encoding='utf8')
+        self.window.refresh_tree()
+        self.assertIn('word_lyrics', [badge[0] for badge in row.data(STATUS_ICONS_ROLE)])
+        self.assertIn('已有逐字歌詞檔', row.toolTip())
+        save_lyric_state(self.window.workspace, 's0', {'source':'word','word_base_source':'local','offsets':{}})
+        audio = str(self.root/'original.mp3')
+        save_catalog(self.window.workspace, 's0', {'separation':{'manifest':{'stems':{'instrumental':audio}}},
+            'variants':[{'id':'style1', 'audio_path':audio, 'style_label':'Jazz'}]})
+        self.window.refresh_tree()
+        names = [badge[0] for badge in row.data(STATUS_ICONS_ROLE)]
+        self.assertIn('guide', names)
+        self.assertIn('word_lyrics', names)
+        self.assertIn('style', names)
+        self.assertNotIn('lyrics_sync', names)
+        self.assertIn('逐字歌詞', row.toolTip())
+        self.assertTrue(all(line.startswith('• ') for line in row.toolTip().splitlines()))
+        self.assertNotIn('同首歌曲各版本共用', row.toolTip())
+        self.assertEqual(row.data(Qt.ItemDataRole.UserRole), saved_item)
+        tree_row = self.window.tree.topLevelItem(0)
+        self.assertEqual(tree_row.text(2), '同步')
+        self.assertEqual(tree_row.data(2, STATUS_ICONS_ROLE)[0][0], 'word_lyrics')
+        self.assertIn('style', [badge[0] for badge in tree_row.data(1, STATUS_ICONS_ROLE)])
+        self.assertIn('風格版本：1', tree_row.toolTip(1))
+        self.assertTrue(all(line.startswith('• ') for line in tree_row.toolTip(2).splitlines()))
+        style_button = self.window.tree.itemWidget(tree_row, 5)
+        self.assertEqual(style_button.text(), '')
+        with patch.object(self.window, 'open_version_dialog') as open_dialog:
+            style_button.click()
+            open_dialog.assert_called_once_with(['s0'])
+        with patch.object(self.window, 'version_path', return_value=None):
+            self.window.refresh_queue_labels()
+        self.assertIn('warning', [badge[0] for badge in row.data(STATUS_ICONS_ROLE)])
+        self.assertIn('無法使用', row.toolTip())
+        self.window.queue.show()
+        self.window.queue.grab()
+
     def test_bottom_speed_buttons_sync_fine_slider_and_stop_at_limits(self):
         view = self.karaoke_fixture()
         self.window.set_live_effects = Mock()
@@ -256,11 +377,18 @@ class ConsumerUiTests(unittest.TestCase):
         self.assertEqual(self.window.tree.currentItem().data(0, Qt.ItemDataRole.UserRole), ('s0', 'v2'))
         root = self.window.tree.topLevelItem(0)
         self.assertTrue(root.isExpanded())
-        for column, width in ((4, 120), (5, 110), (6, 75)):
+        for column, width in ((4, 120),):
             button = self.window.tree.itemWidget(root, column).findChild(QPushButton)
             self.assertEqual(button.minimumWidth(), width)
             self.assertGreaterEqual(button.maximumWidth(), button.minimumSizeHint().width())
             self.assertEqual(button.height(), 32)
+        button = self.window.tree.itemWidget(root, 5)
+        self.assertEqual(button.size().width(), 36)
+        self.assertFalse(button.icon().isNull())
+        assets_button = self.window.tree.itemWidget(root, 6)
+        self.assertEqual(assets_button.size().width(), 36)
+        self.assertEqual(assets_button.toolTip(), '素材')
+        self.assertFalse(assets_button.icon().isNull())
 
     def test_all_selection_and_single_dialog_target_snapshot(self):
         self.populate(3)
@@ -322,6 +450,62 @@ class ConsumerUiTests(unittest.TestCase):
         self.assertIsNone(self.window.active_op)
         self.assertEqual(self.window.pending_ops, [])
         self.assertIn('跳過 3', self.window.process_status.text())
+
+    def test_word_lyrics_batch_continues_after_missing_lrc(self):
+        self.populate(2)
+        folder=assets_dir(self.window.workspace,'s0'); folder.mkdir(parents=True)
+        (folder/'local.lrc').write_text('[00:01]歌詞',encoding='utf8')
+        vocal=self.root/'vocal.wav'; vocal.write_bytes(b'fixture')
+        save_lyric_state(self.window.workspace,'s0',{'source':'local','offsets':{}})
+        save_catalog(self.window.workspace,'s0',{'separation':{'manifest':{'stems':{'vocals':str(vocal),'instrumental':str(vocal)}}},'variants':[]})
+        save_lyric_state(self.window.workspace,'s1',{'source':'manual','offsets':{}})
+        class FakeTask(QObject):
+            status=Signal(str)
+            finished=Signal(bool,str)
+            def __init__(self, workspace, song_id, language, parent, replace_existing=False): super().__init__(parent)
+            def start(self): QTimer.singleShot(0,lambda:self.finished.emit(True,'ok'))
+        with patch('app.plugins.word_lyrics.task.WordLyricsTask',FakeTask):
+            self.window._submit(['s0','s1'],'word_lyrics',{'language':'ja'})
+            deadline=time.monotonic()+5
+            while (self.window.active_op or self.window.pending_ops) and time.monotonic()<deadline:
+                self.app.processEvents();time.sleep(.005)
+        self.assertIsNone(self.window.active_op)
+        self.assertEqual(self.window.batches[self.window.last_batch]['counts'],{'success':1,'skipped':1})
+        self.assertTrue(any('需要選用有逐行時間的 LRC' in x for x in self.window.batches[self.window.last_batch]['details']))
+
+    def test_word_lyrics_auto_detects_each_song_in_batch(self):
+        self.populate(3)
+        vocal=self.root/'vocal-auto.wav';vocal.write_bytes(b'fixture')
+        for song_id,text in [('s0','君のことを歌う'),('s1','hello world'),('s2','山川')]:
+            folder=assets_dir(self.window.workspace,song_id);folder.mkdir(parents=True)
+            (folder/'local.lrc').write_text('[00:01]'+text,encoding='utf8')
+            save_lyric_state(self.window.workspace,song_id,{'source':'local','offsets':{}})
+            save_catalog(self.window.workspace,song_id,{'separation':{'manifest':{'stems':{'vocals':str(vocal),'instrumental':str(vocal)}}},'variants':[]})
+        observed=[]
+        class FakeTask(QObject):
+            status=Signal(str);finished=Signal(bool,str)
+            def __init__(self, workspace, song_id, language, parent, replace_existing=False):
+                super().__init__(parent);observed.append((song_id,language))
+            def start(self): QTimer.singleShot(0,lambda:self.finished.emit(True,'ok'))
+        with patch('app.plugins.word_lyrics.task.WordLyricsTask',FakeTask):
+            self.window._submit(['s0','s1','s2'],'word_lyrics',{'language':'auto'})
+            deadline=time.monotonic()+5
+            while (self.window.active_op or self.window.pending_ops) and time.monotonic()<deadline:
+                self.app.processEvents();time.sleep(.005)
+        self.assertEqual(observed,[('s0','ja'),('s1','en')])
+        self.assertEqual(self.window.batches[self.window.last_batch]['counts'],{'success':2,'skipped':1})
+
+    def test_batch_regeneration_requires_confirmation(self):
+        with patch.object(self.window,'_selected_for_batch',return_value=['s0','s1']), \
+             patch.object(self.window,'queue_word_lyrics') as queue, \
+             patch('app.consumer.QMessageBox.question',return_value=QMessageBox.StandardButton.No):
+            self.window.batch_regenerate_word_lyrics()
+            queue.assert_not_called()
+        with patch.object(self.window,'_selected_for_batch',return_value=['s0','s1']), \
+             patch.object(self.window,'queue_word_lyrics') as queue, \
+             patch('app.consumer.QMessageBox.question',return_value=QMessageBox.StandardButton.Yes):
+            self.window.batch_regenerate_word_lyrics()
+            queue.assert_called_once_with(['s0','s1'],replace_existing=True)
 
     def test_depth_preprocess_uses_selected_backgrounds_and_continues_after_failure(self):
         self.populate(1)
@@ -413,6 +597,30 @@ class ConsumerUiTests(unittest.TestCase):
             self.window.save_settings()
         self.assertFalse(tabs.isTabVisible(index))
         self.assertFalse(self.window.settings['guitar_plugin_enabled'])
+
+    def test_word_lyrics_color_can_be_chosen_saved_and_reset(self):
+        from PySide6.QtGui import QColor
+        self.assertEqual(self.window.word_lyrics_language.currentData(),'auto')
+        self.assertEqual(self.window.word_lyrics_color_value,'#69b9ff')
+        with patch('app.consumer.QColorDialog.getColor',return_value=QColor('#2456a9')):
+            self.window.choose_word_lyrics_color()
+        self.assertEqual(self.window.word_lyrics_color_value,'#2456a9')
+        self.assertIn('#2456A9',self.window.word_lyrics_color_button.text())
+        source=self.root/'music_color';source.mkdir()
+        self.window.source_field.setText(str(source))
+        self.window.karaoke_window=Mock()
+        with patch.object(self.window,'scan_library'), patch('app.consumer.save_settings') as saved:
+            self.window.save_settings()
+        self.assertEqual(self.window.settings['word_lyrics_highlight_color'],'#2456a9')
+        self.assertEqual(saved.call_args.args[0]['word_lyrics_highlight_color'],'#2456a9')
+        self.assertEqual(self.window.karaoke_window.canvas.word_highlight_color,'#2456a9')
+        other=ConsumerWindow()
+        try:
+            self.assertEqual(other.word_lyrics_color_value,'#2456a9')
+        finally:
+            other.close();other.deleteLater();self.app.processEvents()
+        self.window.reset_word_lyrics_color()
+        self.assertEqual(self.window.word_lyrics_color_value,'#69b9ff')
 
     def test_fresh_install_hides_guitar_until_enabled_and_saved(self):
         with patch('app.consumer.ROOT',self.root):
@@ -1151,11 +1359,10 @@ class ConsumerUiTests(unittest.TestCase):
                     other.centralWidget().setCurrentIndex(1)
                     other.show()
                     self.app.processEvents()
-                    row = other.tree.itemWidget(other.tree.topLevelItem(0), 5)
-                    button = row.findChild(QPushButton)
-                    self.assertGreaterEqual(button.width(), button.minimumSizeHint().width())
-                    self.assertLessEqual(button.geometry().right(), row.width())
-                    self.assertGreaterEqual(other.tree.columnWidth(5), row.minimumSizeHint().width())
+                    button = other.tree.itemWidget(other.tree.topLevelItem(0), 5)
+                    self.assertEqual(button.width(), 36)
+                    self.assertFalse(button.icon().isNull())
+                    self.assertGreaterEqual(other.tree.columnWidth(5), button.width())
                     other.version_dialog.show()
                     self.app.processEvents()
                     for button in other.version_dialog.findChildren(QPushButton):
@@ -1554,6 +1761,31 @@ class ConsumerUiTests(unittest.TestCase):
             self.assertEqual(task.call_args.args[0], vocal)
             task.return_value.start.assert_called_once()
             self.assertIsNone(self.window.karaoke_window.set_song.call_args.kwargs['timeline'])
+
+
+class WordTaskLogTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_failure_is_saved_and_log_path_is_reported(self):
+        from app.plugins.word_lyrics.task import WordLyricsTask
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch('app.plugins.word_lyrics.task.ROOT', root), patch('app.plugins.word_lyrics.task.worker_env', return_value={}):
+                task = WordLyricsTask(root, 'song')
+                result = []
+                task.finished.connect(lambda ok, message: result.append((ok, message)))
+                task._write_log('worker output\n')
+                task._finish(False, 'timing error')
+                self.assertEqual(len(result), 1)
+                self.assertFalse(result[0][0])
+                self.assertIn(str(task.log_path), result[0][1])
+                content = task.log_path.read_text(encoding='utf8')
+                self.assertIn('worker output', content)
+                self.assertIn('ERROR: timing error', content)
+                self.app.processEvents()
+
 
 
 if __name__ == '__main__':

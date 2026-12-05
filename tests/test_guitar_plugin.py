@@ -98,7 +98,8 @@ class GuitarPluginTests(unittest.TestCase):
         self.assertLess(self.widget.generate.x(),self.widget.mode.x())
         self.assertLess(self.widget.cancel.x(),self.widget.mode.x())
         self.assertLessEqual(abs(self.widget.generate.y()-self.widget.mode.y()),2)
-        self.assertLessEqual(abs(self.widget.export.y()-self.widget.mode.y()),2)
+        self.assertGreater(self.widget.export.y(), self.widget.mode.y())
+        self.assertLessEqual(abs(self.widget.export.y()-self.widget.strength.y()),2)
         self.assertGreater(self.widget.play.y(),self.widget.mode.y())
         self.assertLess(self.widget.play.y(),self.widget.sheet.y())
 

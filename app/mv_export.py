@@ -18,6 +18,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 
 from app.i18n import t
 from app.karaoke_window import KaraokeCanvas, depth_mask_pixmap
+from app.plugins.word_lyrics.colors import word_highlight_color
 from app.depth_settings import depth_settings
 from runtime_config import ROOT
 
@@ -129,7 +130,8 @@ def scene_state(scenes: list[Scene], position_ms: int, fade_ms: int):
 class MvRenderer:
     def __init__(self, size, scenes, timeline, speed=1.0, delay_ms=0, song_offset_ms=0,
                  fade_ms=1000, font_scale=1.3, center_ratio=5 / 6, color='#ffffff', motion=False, seed=0,
-                 song_map=None, song_rate=1.0, shift_ms=0, depth_results=None, depth_options=None):
+                 song_map=None, song_rate=1.0, shift_ms=0, depth_results=None, depth_options=None,
+                 word_color=None, word_source_colors=False):
         self.width, self.height = size
         self.scenes, self.timeline = scenes, timeline
         self.speed, self.delay_ms, self.song_offset_ms, self.fade_ms = speed, delay_ms, song_offset_ms, fade_ms
@@ -142,6 +144,9 @@ class MvRenderer:
         self.canvas.font_scale, self.canvas.center_ratio, self.canvas.highlight_color = font_scale, center_ratio, color
         self.canvas.synced = timeline is not None
         self.canvas.lines = list(timeline.lines) if timeline else []
+        self.canvas.word_segments = getattr(timeline, 'segments', None)
+        self.canvas.word_highlight_color = word_highlight_color(word_color)
+        self.canvas.word_source_colors = word_source_colors
         self.motion, self.seed = motion, seed
         self.depth_results = dict(depth_results or {})
         options = depth_settings(depth_options or {})
@@ -191,13 +196,15 @@ class MvRenderer:
         return image
 
     def frame(self, position_ms: int) -> QImage:
-        progress = (self.timeline.index_at(self.song_position(position_ms), self.speed, self.delay_ms)
+        song_position = self.song_position(position_ms)
+        self.canvas.word_position_ms = round((song_position - self.delay_ms) * self.speed)
+        progress = (self.timeline.index_at(song_position, self.speed, self.delay_ms)
                     if self.timeline else -1)
         if not self.scenes:
             return self._blank(progress)
         index, previous, blend = scene_state(self.scenes, position_ms, self.fade_ms)
         key = (index, previous, round(blend * 30) if previous is not None else 1, progress,
-               position_ms if self.motion or self.depth_results else None)
+               position_ms if self.motion or self.depth_results or self.canvas.word_segments else None)
         if key == self._last[0]:
             return self._last[1]
         image = self._draw(index, progress, position_ms)

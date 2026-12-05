@@ -12,7 +12,7 @@ Build your own playlist, record your whole performance with a microphone while y
 
 ## Playlists
 
-- Click **Add to playlist** in **Songs** and the song appears in **Sing**.
+- In **Songs**, click **Add song** to add the separated backing track to **Sing**, or expand the song to add another version. Hover over playlist icons to see available assets.
 - **Save playlist** writes a text file and **Load playlist** reads it back; your last playlist is restored when you reopen the app.
 - Items whose audio is missing are marked and skipped during playback, and recover when the file returns. **Remove from playlist** does not delete audio.
 

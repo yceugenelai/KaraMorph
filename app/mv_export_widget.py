@@ -527,7 +527,9 @@ class MvExportWidget(QWidget):
                           self.motion.isChecked(), self.seed,
                           song_map=take.get('song_position_map'), song_rate=self.rate.value() if take else 1.0,
                           shift_ms=self.offset.value() if take else 0,
-                          depth_results=depth_results, depth_options=settings)
+                          depth_results=depth_results, depth_options=settings,
+                          word_color=getattr(self.controller, 'settings', {}).get('word_lyrics_highlight_color'),
+                          word_source_colors=getattr(self.controller, 'settings', {}).get('word_lyrics_source_colors', False))
 
     def _draw_preview(self):
         if not hasattr(self, 'scenes') or self.job or self.preparing_depth:

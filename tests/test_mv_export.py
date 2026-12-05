@@ -11,7 +11,7 @@ from PySide6.QtCore import QEventLoop, QObject, QTimer, Signal
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication, QWidget
 
-from app.lyrics import parse_lrc
+from app.lyrics import parse_lrc, parse_word_lyrics
 from app.mv_export import (FPS, RATE, MvJob, MvRenderer, Scene, find_ffmpeg, mix_recording, plan_scenes, scene_state)
 from unittest.mock import patch
 
@@ -69,6 +69,19 @@ class EncodeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_word_frames_use_song_time_and_refresh_within_line(self):
+        timeline = parse_word_lyrics({'schema_version': 1, 'audio_duration_ms': 5000, 'lines': [
+            {'text': 'TEST', 'hint_start_ms': 1000, 'segments': [
+                {'text': 'TEST', 'start_ms': 1000, 'end_ms': 3000, 'source': 'model'}]}]})
+        renderer = MvRenderer((640, 360), [Scene(0, 5000, None)], timeline,
+                              speed=2, delay_ms=100, word_color='#123456')
+        first = renderer.frame(850).copy()
+        self.assertEqual(renderer.canvas.word_position_ms, 1500)
+        self.assertEqual(renderer.canvas.word_highlight_color, '#123456')
+        later = renderer.frame(1200).copy()
+        self.assertEqual(renderer.canvas.word_position_ms, 2200)
+        self.assertNotEqual(first, later)
 
     def test_render_and_encode_short_mv(self):
         try:
