@@ -19,6 +19,8 @@ def _signature(image, model, settings):
             'model': str(model), 'model_stats': {name: stat(model / name) for name in
                 ('config.json', 'preprocessor_config.json', 'model.safetensors')},
             'options': mask_options(settings)}
+    if settings.get('_animation_cache_depth'):
+        signature['depth_only'] = True
     character = character_directory(model, settings)
     if character:
         from app.character_motion import FILES
@@ -42,7 +44,10 @@ def character_directory(model, settings):
 
 
 def _index_path(cache, image, settings):
-    key = json.dumps([str(Path(image).resolve()), mask_options(settings)], sort_keys=True).encode('utf-8')
+    parts = [str(Path(image).resolve()), mask_options(settings)]
+    if settings.get('_animation_cache_depth'):
+        parts.append('depth-only')
+    key = json.dumps(parts, sort_keys=True).encode('utf-8')
     return Path(cache) / 'index' / (hashlib.sha256(key).hexdigest() + '.json')
 
 
@@ -109,6 +114,8 @@ def reindex_moved_directory(old, new):
             if signature['image_stat'] != [stat.st_size, stat.st_mtime_ns]:
                 continue
             options = {'depth_' + key: value for key, value in signature['options'].items()}
+            if signature.get('depth_only'):
+                options['_animation_cache_depth'] = True
             destination = _index_path(cache, moved, options)
             if not destination.exists():
                 signature['image'] = str(moved.resolve())

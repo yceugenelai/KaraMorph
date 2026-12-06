@@ -227,6 +227,23 @@ class WidgetTests(unittest.TestCase):
         controller.runtime = lambda _key: root / 'python.exe'
         return controller, MvExportWidget(controller, 'song'), path
 
+    def test_renderer_respects_per_image_animation_choice(self):
+        from app.animation_choices import save_choices
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            controller, widget, image = self.depth_widget(root)
+            data = {'mask': str(image), 'method': 'character_pose', 'pose_points': [[.5, .5, 1, 0]]}
+            save_choices(root, 'song', {str(image): 'mask'})
+            with patch('app.mv_export_widget.lookup_depth', return_value=data):
+                self.assertEqual(widget.make_renderer((640, 360)).depth_results[image]['method'], 'character')
+            save_choices(root, 'song', {str(image): 'depth'})
+            with patch('app.mv_export_widget.lookup_depth', return_value=data) as lookup:
+                widget.make_renderer((640, 360))
+                self.assertFalse(lookup.call_args.args[3]['background_character_motion'])
+                self.assertTrue(lookup.call_args.args[3]['_animation_cache_depth'])
+            widget.dispose()
+            controller.close()
+
     def test_depth_export_prepares_missing_mask_before_encoding(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

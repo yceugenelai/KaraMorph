@@ -401,6 +401,8 @@ class KaraokeWindow(QWidget):
                            "QPushButton:hover { background: #3a6281; }")
         self.canvas = KaraokeCanvas(self)
         self.images = []
+        self.animation_choices = {}
+        self._depth_task_mode = 'auto'
         self.image_index = 0
         self._image_order = []
         self.duration_ms = 0
@@ -501,13 +503,17 @@ class KaraokeWindow(QWidget):
         from app.karaoke_assets import DepthMotionTask
         from app.model_store import ModelStore
         from app.depth_cache import lookup
+        from app.animation_choices import image_mode, image_settings_for, choose_result
+        mode = image_mode(self.animation_choices, key[0])
+        settings = image_settings_for(self.controller.settings, mode)
         model = ROOT / 'models/depth/Depth-Anything-V2-Small-hf'
         if not ModelStore(self.controller.settings).ready('depth'):
             self._set_background_status(t('背景：一般動態 · 深度模型未準備'),
                                         t('請至模型與元件管理準備背景深度動畫模型。'))
             return
-        cached = lookup(ROOT / '.app_data/cache/depth-motion', key[0], model, self.controller.settings)
+        cached = lookup(ROOT / '.app_data/cache/depth-motion', key[0], model, settings)
         if cached:
+            cached = choose_result(cached, mode)
             self._depth_results[key] = cached
             self._depth_failed.discard(key)
             self._apply_depth_result(cached)
@@ -521,8 +527,9 @@ class KaraokeWindow(QWidget):
             self._set_background_status(t('背景：一般動態 · 缺少執行元件'),
                                         t('請至設定中的管理安裝準備風格轉換執行元件。'))
             return
-        task = DepthMotionTask(key[0], python, model, self, settings=self.controller.settings)
+        task = DepthMotionTask(key[0], python, model, self, settings=settings)
         self._depth_task = task
+        self._depth_task_mode = mode
         self._depth_task_key = key
         self._depth_task_started = time.monotonic()
         self._set_background_status(t('背景：一般動態 · 深度處理中'),
@@ -580,8 +587,14 @@ class KaraokeWindow(QWidget):
         self.canvas.update()
 
     def _depth_ready(self, key, result):
+        from app.animation_choices import image_mode, choose_result
         self._depth_task = None
         self._depth_task_key = None
+        mode = image_mode(self.animation_choices, key[0])
+        if mode != self._depth_task_mode:
+            self._start_depth_current()
+            return
+        result = choose_result(result, mode)
         self._depth_results[key] = result
         refresh = getattr(self.controller, 'refresh_depth_indicator', None)
         if callable(refresh):
@@ -955,7 +968,7 @@ class KaraokeWindow(QWidget):
             self.bottom_effects.show()
 
     def set_song(self, title: str, lyrics: str, images: list[Path], duration_ms: int,
-                 timeline=None, playback_speed=1.0, delay_ms=0):
+                 timeline=None, playback_speed=1.0, delay_ms=0, animation_choices=None):
         previous_path = (self.images[self.image_index] if self.images and
                          0 <= self.image_index < len(self.images) else None)
         previous_frame = self.canvas.capture_background() if self.isVisible() and previous_path else None
@@ -975,6 +988,8 @@ class KaraokeWindow(QWidget):
         self.lyrics_status.setText(t('逐字歌詞') if self.canvas.word_segments is not None else t('LRC 同步歌詞') if timeline is not None else
                                    t('純文字歌詞') if self.canvas.lines else t('無歌詞'))
         self.canvas._lyric_cache.clear()
+        self.animation_choices = dict(animation_choices or {})
+        self._depth_failed.clear()
         self.images = list(dict.fromkeys(images))
         self.image_index = -1
         self._image_order = []

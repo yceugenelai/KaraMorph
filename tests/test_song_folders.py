@@ -35,6 +35,15 @@ class SongFolderTests(unittest.TestCase):
         self.assertEqual(catalog['other'], str(self.old) + '_elsewhere')
         self.assertEqual(song_dir(self.workspace, self.identifier), new)
 
+    def test_migration_updates_saved_image_animation_choice(self):
+        from app.animation_choices import load_choices, save_choices, image_mode
+        image = self.old / 'assets' / 'images' / 'background.png'
+        image.parent.mkdir(parents=True)
+        image.write_bytes(b'image')
+        save_choices(self.workspace, self.identifier, {str(image): 'mask'})
+        new = migrate_song(self.workspace, self.identifier, 'name')
+        self.assertEqual(image_mode(load_choices(self.workspace, self.identifier), new / 'assets/images/background.png'), 'mask')
+
     def test_new_song_gets_readable_name_but_legacy_is_kept_until_migration(self):
         register_songs(self.workspace, [{'id': self.identifier, 'title': 'name'}])
         self.assertEqual(song_folder(self.workspace, self.identifier), self.old)

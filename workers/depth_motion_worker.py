@@ -30,6 +30,7 @@ def main():
     parser.add_argument('--landscape-expand', type=int, default=DEFAULTS['landscape_expand'])
     parser.add_argument('--soft-mask', action='store_true')
     parser.add_argument('--character-model', type=Path)
+    parser.add_argument('--depth-only-cache', action='store_true')
     args = parser.parse_args()
     args.image, args.model, args.cache = args.image.resolve(), args.model.resolve(), args.cache.resolve()
     from app.depth_cache import remember
@@ -37,6 +38,8 @@ def main():
                 'depth_person_expand': args.person_expand, 'depth_landscape_expand': args.landscape_expand,
                 'depth_solid': not args.soft_mask,
                 'background_character_motion': bool(args.character_model)}
+    if args.depth_only_cache:
+        settings['_animation_cache_depth'] = True
     options = mask_options(settings)
     image_stat = args.image.stat()
     required = ('config.json', 'preprocessor_config.json', 'model.safetensors')

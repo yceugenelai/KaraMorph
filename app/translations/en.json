@@ -928,5 +928,19 @@
   "將永久刪除下列目錄及其中所有檔案：\n{p0}\n以及安裝標記：\n{p1}\n\n模型、歌曲資料和其他功能會保留。請確認沒有放入自訂檔案。刪除後可在管理安裝重新準備。": "The following folder and all files inside it will be permanently deleted:\n{p0}\nInstallation marker:\n{p1}\n\nModels, song data, and other features will be kept. Check for any files you added. You can prepare the runtime again in Manage installation.",
   "已清除執行環境，請在管理安裝重新準備。": "Runtime removed. Prepare it again in Manage installation.",
   "正在清除執行環境，請等待完成。": "Removing runtime. Please wait.",
-  "目前設定使用其他執行檔，不會被刪除或修改：{p0}": "The configured interpreter is elsewhere and will not be removed or changed: {p0}"
+  "目前設定使用其他執行檔，不會被刪除或修改：{p0}": "The configured interpreter is elsewhere and will not be removed or changed: {p0}",
+  "動畫": "Animation",
+  "每張背景可個別選擇動畫；設定會立即儲存並用於唱歌及 MV。": "Choose an animation for each background. Changes are saved immediately for singing and MV export.",
+  "人物遮罩": "Character mask",
+  "深度動畫": "Depth animation",
+  "產生並預覽": "Generate and preview",
+  "顯示遮罩": "Show mask",
+  "顯示人物控制點": "Show character control points",
+  "沒有可用的背景圖片。": "No background images are available.",
+  "尚無此模式的快取，按「產生並預覽」開始處理。": "No cached result for this mode. Select Generate and preview to prepare it.",
+  "正在處理圖片，首次可能需要數分鐘。": "Processing image; the first run may take several minutes.",
+  "動畫處理失敗：{p0}": "Animation processing failed: {p0}",
+  "人物骨架": "Character pose",
+  "目前預覽：{p0}；控制點顯示的是偵測到的頭部與手部位置。": "Preview: {p0}. Control points indicate detected head and hand positions.",
+  "未找到可用人物，已回退深度動畫。": "No usable character was found; using depth animation."
 }

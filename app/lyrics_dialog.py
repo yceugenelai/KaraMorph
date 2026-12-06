@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
 from app.karaoke_assets import read_lyrics, save_lyrics, shared_images_dir, song_images_dir
 from app.lyrics import assets_dir, load_lyric_state, parse_lrc, parse_word_lyrics, save_lyric_state
 from app.image_assets_widget import ImageAssetsWidget
+from app.animation_assets_widget import AnimationAssetsWidget
 from app.lyrics_sync import LyricSyncEditor
 from app.word_lyrics_editor import WordLyricsEditor
 
@@ -164,6 +165,9 @@ class LyricsDialog(QDialog):
         self.shared_images.local_tab_index = 2
         self.shared_images.hide()
         self.tabs.addTab(self.images, t('圖片'))
+        self.animation = AnimationAssetsWidget(controller, song_id, self)
+        self.tabs.addTab(self.animation, t('動畫'))
+        self.finished.connect(self.animation.dispose)
         for index, title, path in [(0, t('歌曲圖片資料夾'), song_images_dir(self.workspace, song_id)),
                                   (2, t('共用圖片資料夾'), shared_images_dir(self.workspace))]:
             button = QPushButton(title)

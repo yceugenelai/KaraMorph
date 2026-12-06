@@ -1389,6 +1389,7 @@ class ConsumerWindow(QMainWindow):
     def refresh_tree(self):
         from app.model_store import ModelStore
         from app.depth_cache import has_index
+        from app.animation_choices import image_settings_for
         depth_cache = ROOT / '.app_data/cache/depth-motion'
         check_depth = (depth_cache / 'index').is_dir() and ModelStore(self.settings).ready('depth')
         self._depth_cover_candidates = {}
@@ -1399,7 +1400,8 @@ class ConsumerWindow(QMainWindow):
                 for path in covers.iterdir():
                     parts = path.name.rsplit('_', 2)
                     if (len(parts) == 3 and parts[2] == 'background.png' and
-                            has_index(depth_cache, path, self.settings)):
+                            (has_index(depth_cache, path, self.settings) or
+                             has_index(depth_cache, path, image_settings_for(self.settings, 'depth')))):
                         self._depth_cover_candidates.setdefault(parts[0], []).append(path)
             except OSError:
                 pass
@@ -1450,8 +1452,8 @@ class ConsumerWindow(QMainWindow):
                 root.setData(0, Qt.ItemDataRole.UserRole, song_id)
                 root.setFlags(root.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 root.setCheckState(0, Qt.CheckState.Checked if song_id in checked else Qt.CheckState.Unchecked)
-                self.tree.setItemWidget(root, 5, self._icon_button('style', t('製作版本'), lambda _, sid=song_id: self.open_version_dialog([sid]), height=32))
-                self.tree.setItemWidget(root, 6, self._icon_button('assets', t('素材'), lambda _, sid=song_id: self.edit_song_assets(sid), height=32))
+                self.tree.setItemWidget(root, 5, self._centered_icon_button('style', t('製作版本'), lambda _, sid=song_id: self.open_version_dialog([sid])))
+                self.tree.setItemWidget(root, 6, self._centered_icon_button('assets', t('素材'), lambda _, sid=song_id: self.edit_song_assets(sid)))
                 if state:
                     root.setForeground(1, QColor("#176da9" if "⚠" not in state else "#b54c25"))
                     font = root.font(1)
@@ -1511,6 +1513,8 @@ class ConsumerWindow(QMainWindow):
         base_details = item.data(1, STATUS_DETAILS_ROLE) or []
         item.setToolTip(1, status_tooltip(base_details))
         try:
+            from app.animation_choices import load_choices, image_mode, image_settings_for
+            choices = load_choices(self.workspace, song_id)
             mode = self.settings.get('background_mode', 'combined')
             candidates = ([] if mode == 'shared_only' else list(image_files(song_images_dir(self.workspace, song_id))))
             if mode != 'song_first':
@@ -1522,10 +1526,10 @@ class ConsumerWindow(QMainWindow):
                 elif covers.is_dir():
                     candidates += [p for p in covers.iterdir() if p.name.startswith(f'{song_id}_')
                                    and p.name.endswith('_background.png')]
-            if not any(has_index(cache, image, self.settings) for image in candidates):
+            if not any(has_index(cache, image, image_settings_for(self.settings, image_mode(choices, image))) for image in candidates):
                 return
             images = self._background_images(song_id, initialize_shared=False)
-            prepared = sum(lookup(cache, image, model, self.settings) is not None for image in images)
+            prepared = sum(lookup(cache, image, model, image_settings_for(self.settings, image_mode(choices, image))) is not None for image in images)
             if prepared:
                 item.setData(1, DEPTH_STATUS_ROLE, 'complete' if prepared == len(images) else 'partial')
                 item.setToolTip(1, status_tooltip(list(base_details) + [t('深度背景已處理 {p0}／{p1} 張圖片', p0=prepared, p1=len(images))]))
@@ -1555,6 +1559,14 @@ class ConsumerWindow(QMainWindow):
         button.setFixedHeight(32)
         layout.addWidget(button)
         layout.addStretch()
+        return row
+
+    def _centered_icon_button(self, name, description, callback):
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._icon_button(name, description, callback, height=32), 0,
+                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
         return row
 
     def _tree_items(self):
@@ -2205,9 +2217,11 @@ class ConsumerWindow(QMainWindow):
             self.info.setText(reason)
             QMessageBox.warning(self.karaoke_window, t('歌詞無法同步'), reason)
         images = self._background_images(song_id)
+        from app.animation_choices import load_choices
         self.karaoke_window.set_song(self.queue_display_label(item), lyrics, images, self.player.duration(),
             timeline=timeline, playback_speed=playback_speed,
-            delay_ms=state.get('offsets', {}).get(variant_id, 0))
+            delay_ms=state.get('offsets', {}).get(variant_id, 0),
+            animation_choices=load_choices(self.workspace, song_id))
         key = (song_id, variant_id)
         self.current_activity_key = key
         for pending, task in list(self.activity_tasks.items()):
@@ -2900,6 +2914,8 @@ class ConsumerWindow(QMainWindow):
         self.depth_batch_warnings = []
         self.depth_batch_total = len(self.depth_batch_images)
         self.depth_batch_settings = dict(self.settings)
+        from app.animation_choices import load_choices
+        self.depth_batch_choices = load_choices(self.workspace, song_id)
         if not self.depth_batch_images:
             self._finish_operation(True, t('沒有背景圖片，已跳過'), outcome='skipped')
             return
@@ -2925,8 +2941,10 @@ class ConsumerWindow(QMainWindow):
         self.work_stage = t('預處理背景圖片 {p0}／{p1}', p0=index, p1=self.depth_batch_total)
         self.work_candidate = image.name
         self._update_work_summary()
+        from app.animation_choices import image_mode, image_settings_for
+        settings = image_settings_for(self.depth_batch_settings, image_mode(self.depth_batch_choices, image))
         task = DepthMotionTask(image, self.runtime('acestep_python'),
-                               ROOT / 'models/depth/Depth-Anything-V2-Small-hf', self, settings=self.depth_batch_settings)
+                               ROOT / 'models/depth/Depth-Anything-V2-Small-hf', self, settings=settings)
         self.depth_batch_task = task
         task.ready.connect(lambda path, result: self._depth_preprocess_finished(Path(path), result=result))
         task.failed.connect(lambda error, image=image: self._depth_preprocess_finished(image, error))

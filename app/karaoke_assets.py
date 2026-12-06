@@ -48,6 +48,8 @@ class DepthMotionTask(QObject):
                            '--landscape-expand', str(options['landscape_expand'])]
         if not options['solid']:
             args.append('--soft-mask')
+        if self.settings.get('_animation_cache_depth'):
+            args.append('--depth-only-cache')
         from app.depth_cache import character_directory
         character = character_directory(self.model, self.settings)
         self.character_unavailable = bool(self.settings.get('background_character_motion', True) and not character)
