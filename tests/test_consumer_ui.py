@@ -51,6 +51,35 @@ class Reply(QObject):
 
 
 class ConsumerUiTests(unittest.TestCase):
+    def test_remove_runtime_requires_confirmation_and_preserves_models(self):
+        runtime = self.root / '.runtime/styling'
+        runtime.mkdir(parents=True)
+        (runtime / 'python.exe').write_bytes(b'python')
+        marker = self.root / '.app_data/bootstrap-styling.ready'
+        marker.parent.mkdir()
+        marker.write_text('ready')
+        model = self.root / 'models/acestep/model.bin'
+        model.parent.mkdir(parents=True)
+        model.write_bytes(b'model')
+        with patch('app.consumer.ROOT', self.root), \
+             patch('app.consumer.QInputDialog.getItem', return_value=('風格轉換', True)), \
+             patch('app.consumer.QMessageBox.question', return_value=QMessageBox.StandardButton.No):
+            self.window.clear_optional_runtime()
+        self.assertTrue(runtime.exists())
+        self.assertTrue(marker.exists())
+        with patch('app.consumer.ROOT', self.root), \
+             patch('app.consumer.QInputDialog.getItem', return_value=('風格轉換', True)), \
+             patch('app.consumer.QMessageBox.question', return_value=QMessageBox.StandardButton.Yes):
+            self.window.clear_optional_runtime()
+            deadline = time.monotonic() + 10
+            while self.window.runtime_reset is not None and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(.01)
+        self.assertIsNone(self.window.runtime_reset)
+        self.assertFalse(runtime.exists())
+        self.assertFalse(marker.exists())
+        self.assertEqual(model.read_bytes(), b'model')
+
     def test_bad_song_data_does_not_hide_following_songs(self):
         self.populate(3)
         catalog = self.window.workspace / 'songs' / 's1' / 'catalog.json'
@@ -81,12 +110,15 @@ class ConsumerUiTests(unittest.TestCase):
         self.populate(1)
         root = self.window.tree.topLevelItem(0)
         assets_button = self.window.tree.itemWidget(root, 6)
+        style_button = self.window.tree.itemWidget(root, 5)
         self.assertEqual(assets_button.text(), '')
         self.assertEqual(assets_button.accessibleName(), '素材')
         with patch.object(self.window, 'edit_song_assets') as edit:
             assets_button.click()
             edit.assert_called_once_with('s0')
         button = self.window.tree.itemWidget(root, 4).findChild(QPushButton)
+        self.assertEqual(assets_button.height(), button.height())
+        self.assertEqual(style_button.height(), button.height())
         self.assertEqual(button.text(), '加入歌')
         self.assertFalse(button.isEnabled())
         self.assertIn('分離人聲', button.toolTip())

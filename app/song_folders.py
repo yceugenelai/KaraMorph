@@ -145,8 +145,28 @@ def _finish(root, journal):
         final = _inside(new, item['path'])
         temporary = _inside(new, item['temp'])
         if temporary.is_file() and not temporary.is_symlink():
+            if hashlib.sha256(temporary.read_bytes()).hexdigest() != item['sha256']:
+                raise ValueError('Staged song metadata changed during migration')
             temporary.replace(final)
-        elif not final.is_file() or hashlib.sha256(final.read_bytes()).hexdigest() != item['sha256']:
+        elif final.is_file():
+            original = final.read_bytes()
+            current_hash = hashlib.sha256(original).hexdigest()
+            if current_hash == item['sha256']:
+                continue
+            if current_hash != item.get('original_sha256'):
+                raise ValueError('Incomplete song metadata migration')
+            # A staged file may have been removed after the directory rename.
+            # Recreate it only if the untouched original produces exactly the
+            # payload recorded in the journal; never overwrite later edits.
+            value = json.loads(original.decode('utf-8'))
+            updated = _remap(value, str(old.resolve()), str(new.resolve()))
+            payload = (json.dumps(updated, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+            if hashlib.sha256(payload).hexdigest() != item['sha256']:
+                raise ValueError('Incomplete song metadata migration')
+            with temporary.open('xb') as stream:
+                stream.write(payload)
+            temporary.replace(final)
+        else:
             raise ValueError('Incomplete song metadata migration')
     # Cache entries use absolute image paths. Preserve them where possible;
     # a failure only causes ordinary background preprocessing on next use.
@@ -230,11 +250,11 @@ def song_folder(workspace, identifier):
         raise ValueError('Invalid song identifier')
     root = Path(workspace) / 'songs'
     journal = _journal(root, identifier)
-    if journal.is_file():
-        _finish(root, journal)
     legacy = root / identifier
     if legacy.exists():
         return legacy
+    if journal.is_file():
+        _finish(root, journal)
     if root.is_dir():
         matches = [p for p in root.iterdir() if p.name.startswith(identifier + '_') and p.is_dir()]
         if len(matches) == 1:

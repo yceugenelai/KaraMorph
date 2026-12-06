@@ -20,6 +20,8 @@ Settings → Check installation integrity reports environment sizes, required ru
 
 If a runtime is incomplete, open Settings → Manage installation, select its feature, and start preparation. The installer checks the installed package versions again even if an older ready marker exists, and installs missing or mismatched packages without rebuilding the environment.
 
+If repair still fails, Settings → Remove feature runtime can remove the selected managed vocal-separation or style-conversion environment and its ready marker after confirmation. It keeps models, song data and other environments; an independently configured Python is not removed. Afterwards, use Manage installation to prepare that feature again.
+
 ## Building from source
 
 The source repository intentionally contains no precompiled launcher or uv executable. Windows .NET Framework C# compiler is used to build the launcher. A developer Python with PySide6 can run the packaging script and render the executable icon; preparing the full AI development environment is not necessary. See [Python setup](DEVELOPMENT.md).

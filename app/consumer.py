@@ -248,6 +248,7 @@ class ConsumerWindow(QMainWindow):
         self.depth_batch_total = 0
         self.depth_batch_settings = {}
         self.installation_check = None
+        self.runtime_reset = None
         self._background_cover_cache = {}
         self._depth_cover_candidates = None
         self._queue_depth_states = {}
@@ -377,6 +378,8 @@ class ConsumerWindow(QMainWindow):
         return self.install_process is not None and self.install_process.state() != QProcess.ProcessState.NotRunning
 
     def open_install_manager(self):
+        if self.runtime_reset is not None:
+            return
         if self.installation_active():
             return
         if self.guitar.process:
@@ -392,6 +395,64 @@ class ConsumerWindow(QMainWindow):
         process.finished.connect(self._installation_finished)
         process.errorOccurred.connect(self._installation_error)
         process.start(str(ROOT / 'KaraMorph.exe'), ['--setup', '--no-launch'])
+
+    def clear_optional_runtime(self):
+        if (self.runtime_reset is not None or self.installation_check is not None or self.installation_active()
+                or self.playing_item is not None or self.current_preview_key or self.active_op is not None
+                or self.pending_ops or self.jobs.current or self.jobs.queue
+                or getattr(self.mv, 'job', None) or getattr(self.guitar, 'process', None)
+                or getattr(self.mv, 'preparing_depth', False) or self.activity_tasks
+                or (self.word_lyrics_install_process and self.word_lyrics_install_process.state() != QProcess.ProcessState.NotRunning)
+                or (self.models_dialog is not None and self.models_dialog.worker is not None)):
+            QMessageBox.information(self, t('管理安裝'), t('請先停止播放並等待處理完成。'))
+            return
+        labels = [t('人聲分離'), t('風格轉換')]
+        selected, accepted = QInputDialog.getItem(self, t('清除功能執行環境'), t('選擇要清除的功能'), labels, 1, False)
+        if not accepted:
+            return
+        component = 'styling' if selected == labels[1] else 'separation'
+        from app.runtime_reset import RuntimeReset, runtime_targets
+        try:
+            target, marker = runtime_targets(ROOT, component)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, t('清除功能執行環境'), str(error))
+            return
+        message = t('將永久刪除下列目錄及其中所有檔案：\n{p0}\n以及安裝標記：\n{p1}\n\n模型、歌曲資料和其他功能會保留。請確認沒有放入自訂檔案。刪除後可在管理安裝重新準備。', p0=target, p1=marker)
+        from runtime_config import configured_path
+        key = 'acestep_python' if component == 'styling' else 'roformer_python'
+        configured = configured_path(self.settings, key)
+        if not configured.is_relative_to(target.resolve()):
+            message += '\n\n' + t('目前設定使用其他執行檔，不會被刪除或修改：{p0}', p0=configured)
+        if QMessageBox.question(self, t('清除功能執行環境'), message,
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        task = RuntimeReset(ROOT, component, self)
+        self.runtime_reset = task
+        self.centralWidget().setEnabled(False)
+        self.runtime_reset_dialog = QProgressDialog(t('正在清除執行環境，請等待完成。'), None, 0, 0, self)
+        self.runtime_reset_dialog.setWindowTitle(t('清除功能執行環境'))
+        self.runtime_reset_dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        self.runtime_reset_dialog.setMinimumDuration(0)
+        self.runtime_reset_dialog.show()
+        task.succeeded.connect(lambda: self._runtime_reset_result(None))
+        task.failed.connect(self._runtime_reset_result)
+        task.finished.connect(self._runtime_reset_finished)
+        task.start()
+
+    def _runtime_reset_result(self, error):
+        self.runtime_reset_dialog.close()
+        if error is None:
+            QMessageBox.information(self, t('清除功能執行環境'), t('已清除執行環境，請在管理安裝重新準備。'))
+        else:
+            QMessageBox.warning(self, t('清除功能執行環境'), error)
+
+    def _runtime_reset_finished(self):
+        task = self.runtime_reset
+        self.runtime_reset = None
+        self.centralWidget().setEnabled(True)
+        if task:
+            task.deleteLater()
 
     def check_installation(self):
         if self.installation_check is not None:
@@ -475,11 +536,11 @@ class ConsumerWindow(QMainWindow):
         button.clicked.connect(callback)
         return button
 
-    def _icon_button(self, name, description, callback):
+    def _icon_button(self, name, description, callback, height=34):
         button = self._button('', callback)
         button.setIcon(icon(name, '#176da9'))
         button.setIconSize(QPixmap(20, 20).size())
-        button.setFixedSize(36, 34)
+        button.setFixedSize(36, height)
         button.setToolTip(description)
         button.setAccessibleName(description)
         return button
@@ -871,6 +932,7 @@ class ConsumerWindow(QMainWindow):
         layout.addWidget(plugin_group)
         if (ROOT / 'bootstrap-launcher.json').is_file():
             layout.addWidget(self._button(t('管理安裝'), self.open_install_manager))
+            layout.addWidget(self._button(t('清除功能執行環境'), self.clear_optional_runtime))
         layout.addWidget(self.runtime_path_status)
         self.audio_device = QComboBox()
         self.audio_device.addItem(t('系統預設輸出'), None)
@@ -1388,8 +1450,8 @@ class ConsumerWindow(QMainWindow):
                 root.setData(0, Qt.ItemDataRole.UserRole, song_id)
                 root.setFlags(root.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 root.setCheckState(0, Qt.CheckState.Checked if song_id in checked else Qt.CheckState.Unchecked)
-                self.tree.setItemWidget(root, 5, self._icon_button('style', t('製作版本'), lambda _, sid=song_id: self.open_version_dialog([sid])))
-                self.tree.setItemWidget(root, 6, self._icon_button('assets', t('素材'), lambda _, sid=song_id: self.edit_song_assets(sid)))
+                self.tree.setItemWidget(root, 5, self._icon_button('style', t('製作版本'), lambda _, sid=song_id: self.open_version_dialog([sid]), height=32))
+                self.tree.setItemWidget(root, 6, self._icon_button('assets', t('素材'), lambda _, sid=song_id: self.edit_song_assets(sid), height=32))
                 if state:
                     root.setForeground(1, QColor("#176da9" if "⚠" not in state else "#b54c25"))
                     font = root.font(1)
@@ -2199,6 +2261,10 @@ class ConsumerWindow(QMainWindow):
             self.info.setToolTip(message)
 
     def closeEvent(self, event):
+        if self.runtime_reset is not None:
+            QMessageBox.information(self, t('管理安裝'), t('正在清除執行環境，請等待完成。'))
+            event.ignore()
+            return
         if self.installation_check is not None:
             QMessageBox.information(self, t('安裝完整度'), t('正在檢查安裝，請等待完成。'))
             event.ignore()

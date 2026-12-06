@@ -69,6 +69,61 @@ class SongFolderTests(unittest.TestCase):
         self.assertEqual(Path(load_catalog(self.workspace, self.identifier)['variants'][0]['audio_path']).read_bytes(), b'audio')
         self.assertFalse(list((self.workspace / 'songs').glob('.karamorph-migrate-*.json')))
 
+    def test_missing_staged_metadata_is_recreated_only_from_unchanged_original(self):
+        replace = Path.replace
+        def interrupted(path, target):
+            if path.name.startswith('catalog.json.karamorph-'):
+                raise OSError('interrupted')
+            return replace(path, target)
+        with patch.object(Path, 'replace', interrupted):
+            with self.assertRaises(OSError):
+                migrate_song(self.workspace, self.identifier, 'name')
+        moved = self.workspace / 'songs' / (self.identifier + '_name')
+        for temp in moved.glob('catalog.json.karamorph-*.tmp'):
+            temp.unlink()
+        recovered = song_folder(self.workspace, self.identifier)
+        self.assertEqual(Path(load_catalog(self.workspace, self.identifier)['variants'][0]['audio_path']).read_bytes(), b'audio')
+        self.assertEqual(recovered, moved)
+
+    def test_missing_staged_metadata_does_not_overwrite_later_edits(self):
+        replace = Path.replace
+        def interrupted(path, target):
+            if path.name.startswith('catalog.json.karamorph-'):
+                raise OSError('interrupted')
+            return replace(path, target)
+        with patch.object(Path, 'replace', interrupted):
+            with self.assertRaises(OSError):
+                migrate_song(self.workspace, self.identifier, 'name')
+        moved = self.workspace / 'songs' / (self.identifier + '_name')
+        for temp in moved.glob('catalog.json.karamorph-*.tmp'):
+            temp.unlink()
+        (moved / 'catalog.json').write_text('{"user_edit": true}', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            song_folder(self.workspace, self.identifier)
+        self.assertEqual(json.loads((moved / 'catalog.json').read_text()), {'user_edit': True})
+
+    def test_changed_staging_file_cannot_overwrite_original(self):
+        replace = Path.replace
+        def interrupted(path, target):
+            if path.name.startswith('catalog.json.karamorph-'):
+                raise OSError('interrupted')
+            return replace(path, target)
+        with patch.object(Path, 'replace', interrupted):
+            with self.assertRaises(OSError):
+                migrate_song(self.workspace, self.identifier, 'name')
+        moved = self.workspace / 'songs' / (self.identifier + '_name')
+        next(moved.glob('catalog.json.karamorph-*.tmp')).write_text('{"bad": true}')
+        with self.assertRaisesRegex(ValueError, 'Staged song metadata changed'):
+            song_folder(self.workspace, self.identifier)
+        self.assertIn('variants', json.loads((moved / 'catalog.json').read_text()))
+
+    def test_locked_legacy_folder_remains_available_until_next_migration(self):
+        with patch.object(Path, 'rename', side_effect=PermissionError('locked')):
+            with self.assertRaises(PermissionError):
+                migrate_song(self.workspace, self.identifier, 'name')
+        self.assertEqual(song_folder(self.workspace, self.identifier), self.old)
+        self.assertTrue(Path(load_catalog(self.workspace, self.identifier)['variants'][0]['audio_path']).is_file())
+
     def test_external_song_references_prevent_migration(self):
         other = self.workspace / 'songs' / ('c' * 20)
         other.mkdir()
