@@ -81,3 +81,37 @@ def remember(cache, image, model, settings, result):
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def reindex_moved_directory(old, new):
+    """Reuse matching image caches after a song folder is renamed."""
+    from runtime_config import ROOT
+    from app.storage import atomic_json
+    cache = ROOT / '.app_data/cache/depth-motion'
+    folder = cache / 'index'
+    if not folder.is_dir():
+        return
+    old_text, new_text = str(Path(old).resolve()), str(Path(new).resolve())
+    prefix = old_text.replace('/', '\\').casefold() + '\\'
+    for entry_path in folder.glob('*.json'):
+        try:
+            if entry_path.is_symlink():
+                continue
+            entry = json.loads(entry_path.read_text(encoding='utf-8'))
+            signature = entry['signature']
+            image = signature['image']
+            if not image.replace('/', '\\').casefold().startswith(prefix):
+                continue
+            moved = Path(new_text + image[len(old_text):])
+            if not moved.is_file() or not moved.resolve().is_relative_to(Path(new).resolve()):
+                continue
+            stat = moved.stat()
+            if signature['image_stat'] != [stat.st_size, stat.st_mtime_ns]:
+                continue
+            options = {'depth_' + key: value for key, value in signature['options'].items()}
+            destination = _index_path(cache, moved, options)
+            if not destination.exists():
+                signature['image'] = str(moved.resolve())
+                atomic_json(destination, entry)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue

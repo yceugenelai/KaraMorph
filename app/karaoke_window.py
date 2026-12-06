@@ -497,12 +497,6 @@ class KaraokeWindow(QWidget):
         if key is None:
             self._set_background_status(t('背景：沒有圖片'))
             return
-        if key in self._depth_failed:
-            self._set_background_status(t('背景：一般動態 · 深度處理失敗'))
-            return
-        if key in self._depth_results:
-            self._apply_depth_result(self._depth_results[key])
-            return
         from runtime_config import ROOT
         from app.karaoke_assets import DepthMotionTask
         from app.model_store import ModelStore
@@ -515,7 +509,12 @@ class KaraokeWindow(QWidget):
         cached = lookup(ROOT / '.app_data/cache/depth-motion', key[0], model, self.controller.settings)
         if cached:
             self._depth_results[key] = cached
+            self._depth_failed.discard(key)
             self._apply_depth_result(cached)
+            return
+        self._depth_results.pop(key, None)
+        if key in self._depth_failed:
+            self._set_background_status(t('背景：一般動態 · 深度處理失敗'))
             return
         python = self.controller.runtime('acestep_python')
         if not python:
@@ -557,6 +556,20 @@ class KaraokeWindow(QWidget):
             return
         if result.get('method') in ('character', 'character_pose'):
             self._set_background_status(t('背景：人物骨架動畫') if self.canvas.character_pose_points else t('背景：人物遮罩動畫'))
+            self.motion_timer.setInterval(33)
+            self.canvas.update()
+            return
+        from app.depth_cache import character_directory
+        from runtime_config import ROOT
+        if (self.controller.settings.get('background_character_motion', True) and
+                not character_directory(ROOT / 'models/depth/Depth-Anything-V2-Small-hf', self.controller.settings)):
+            self._set_background_status(t('背景：深度 {mode} · {coverage:.0f}%', mode=name, coverage=coverage) + ' · ' + t('人物模型未準備'),
+                                        t('請至模型與元件管理下載並校驗人物背景動畫模型。'))
+            self.motion_timer.setInterval(33)
+            self.canvas.update()
+            return
+        if result.get('character_status') == 'no_usable_person':
+            self._set_background_status(t('背景：深度 {mode} · {coverage:.0f}%', mode=name, coverage=coverage) + ' · ' + t('未找到可用人物'))
             self.motion_timer.setInterval(33)
             self.canvas.update()
             return

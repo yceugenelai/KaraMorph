@@ -98,6 +98,30 @@ class DepthMotionTests(unittest.TestCase):
             (model / 'config.json').write_bytes(b'changed model')
             self.assertIsNone(lookup(cache, image, model, {}))
 
+    def test_song_folder_rename_reindexes_existing_depth_cache(self):
+        from app.depth_cache import reindex_moved_directory
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old, new = root / 'songs' / ('a' * 20), root / 'songs' / (('a' * 20) + '_song')
+            old.mkdir(parents=True)
+            image = old / 'background.png'
+            image.write_bytes(b'image')
+            model = root / 'models/depth/Depth-Anything-V2-Small-hf'
+            model.mkdir(parents=True)
+            for name in ('config.json', 'preprocessor_config.json', 'model.safetensors'):
+                (model / name).write_bytes(name.encode())
+            cache = root / '.app_data/cache/depth-motion'
+            cache.mkdir(parents=True)
+            mask = cache / 'mask.png'
+            mask.write_bytes(b'mask')
+            settings = {'background_character_motion': False}
+            result = {'mask': str(mask), 'method': 'near'}
+            remember(cache, image, model, settings, result)
+            old.rename(new)
+            with patch('runtime_config.ROOT', root):
+                reindex_moved_directory(old, new)
+            self.assertEqual(lookup(cache, new / 'background.png', model, settings), result)
+
     def test_invalid_settings_use_safe_defaults(self):
         self.assertEqual(depth_settings({'depth_minimum': 90, 'depth_maximum': 2})['maximum'], 70)
         self.assertEqual(depth_settings({'depth_strength': 'bad'})['strength'], 30)

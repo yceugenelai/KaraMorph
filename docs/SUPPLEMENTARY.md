@@ -38,7 +38,7 @@ Speed −/+ buttons change it by 0.1×; **More settings → Playback speed / key
 
 The processing library follows the actual music folder. Click Reload songs after adding, removing or moving files. Missing originals disappear from this list; generated audio, recordings and assets remain on disk. Existing playlist items stay marked unavailable until their original source returns. There is no persistent song blacklist.
 
-Settings, playlists, logs and caches live in `.app_data/`; models in `models/`; processed audio in `outputs/`. Output and model locations can be selected in the UI. Language changes require restart. Updates are manual: keep your data folders and replace application files after backup. See [known limits](RELEASE.md).
+Settings, playlists, logs and caches live in `.app_data/`; models in `models/`; processed audio in `outputs/`. Output and model locations can be selected in the UI. Language changes require restart. Updates are manual: back up and preserve your data folders when replacing application files. The launcher then prepares missing or changed components. See [known limits](RELEASE.md).
 
 ## Moving user data
 

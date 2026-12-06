@@ -44,7 +44,7 @@ def delete_recording(workspace: Path, song_id: str, session_id: str) -> None:
     song_root = song_dir(workspace, song_id).resolve()
     root = recordings_dir(workspace, song_id).resolve()
     target = (root / session_id).resolve()
-    if (song_root.parent != songs_root or song_root.name != song_id or root.parent != song_root
+    if (song_root.parent != songs_root or not (song_root.name == song_id or song_root.name.startswith(song_id + '_')) or root.parent != song_root
             or target.parent != root or not target.is_dir() or target.name != session_id):
         raise ValueError("錄音資料夾位置不正確")
     shutil.rmtree(target)

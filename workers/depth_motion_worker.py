@@ -61,6 +61,7 @@ def main():
         digest_file(args.model / filename, digest)
     digest.update(mask_cache_suffix(options))
     character_error = None
+    character_unavailable = False
     if args.character_model:
         from app.character_motion import FILES
         digest.update(b'karamorph-character-motion-v2')
@@ -103,6 +104,7 @@ def main():
                     remember(args.cache, args.image, args.model, settings, metadata)
                 print(json.dumps(metadata), flush=True)
                 return
+            character_unavailable = True
         except Exception as error:
             character_error = str(error)
             print('Character processing failed; using depth: ' + str(error), file=sys.stderr, flush=True)
@@ -127,6 +129,8 @@ def main():
         Image.fromarray((mask * 255).astype(np.uint8)).save(tmp_mask)
         tmp_mask.replace(mask_file)
         metadata = {'mask': str(mask_file), **info}
+        if character_unavailable:
+            metadata['character_status'] = 'no_usable_person'
         if character_error:
             metadata['character_error'] = character_error
             metadata['source_unchanged'] = sources_unchanged()

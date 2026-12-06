@@ -27,6 +27,7 @@ class DepthMotionTask(QObject):
         self.model = Path(model)
         self.settings = dict(settings or {})
         self.done = False
+        self.character_unavailable = False
         self.process = QProcess(self)
         self.process.setWorkingDirectory(str(ROOT))
         self.process.finished.connect(self._finished)
@@ -49,6 +50,7 @@ class DepthMotionTask(QObject):
             args.append('--soft-mask')
         from app.depth_cache import character_directory
         character = character_directory(self.model, self.settings)
+        self.character_unavailable = bool(self.settings.get('background_character_motion', True) and not character)
         if character:
             args += ['--character-model', str(character)]
         self.process.start(str(self.python), args)
@@ -79,6 +81,8 @@ class DepthMotionTask(QObject):
             result = json.loads(lines[-1])
             if not Path(result['mask']).is_file():
                 raise ValueError('Depth mask missing')
+            if self.character_unavailable:
+                result['character_status'] = 'models_missing'
             self.ready.emit(str(self.image), result)
         except (ValueError, KeyError, IndexError, OSError) as error:
             self.failed.emit(str(error))

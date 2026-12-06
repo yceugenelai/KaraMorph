@@ -76,7 +76,8 @@ def merge_library(source: Path, scanned: list[dict]) -> list[dict]:
 
 
 def song_dir(workspace: Path, identifier: str) -> Path:
-    return workspace / "songs" / identifier
+    from app.song_folders import song_folder
+    return song_folder(workspace, identifier)
 
 
 def load_catalog(workspace: Path, identifier: str) -> dict:

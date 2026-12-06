@@ -723,6 +723,31 @@ class ConsumerUiTests(unittest.TestCase):
         finally:
             painter.end()
 
+    def test_multiple_status_badges_have_separate_space(self):
+        from PySide6.QtCore import QRect
+        from PySide6.QtGui import QImage, QPainter
+        from PySide6.QtWidgets import QStyleOptionViewItem
+        from app.consumer import DEPTH_STATUS_ROLE, STATUS_ICONS_ROLE
+        self.populate(1)
+        item = self.window.tree.topLevelItem(0)
+        item.setText(1, 'A long status label that must not overlap icons')
+        item.setData(1, STATUS_ICONS_ROLE, [('style', '#111111'), ('music', '#222222')])
+        item.setData(1, DEPTH_STATUS_ROLE, 'complete')
+        index = self.window.tree.indexFromItem(item, 1)
+        option = QStyleOptionViewItem(); option.initFrom(self.window.tree); option.rect = QRect(0, 0, 200, 30)
+        surface = QImage(200, 30, QImage.Format.Format_ARGB32)
+        painter = QPainter(surface)
+        marker = Mock()
+        try:
+            with patch('app.consumer.icon', return_value=marker):
+                self.window.tree.itemDelegateForColumn(1).paint(painter, option, index)
+            rects = [call.args[1] for call in marker.paint.call_args_list]
+            self.assertEqual(len(rects), 3)
+            self.assertTrue(all(a.right() < b.left() for a, b in zip(rects, rects[1:])))
+            self.assertLessEqual(rects[-1].right(), option.rect.right())
+        finally:
+            painter.end()
+
     def test_animation_settings_are_expandable_and_saved(self):
         source = self.root / 'input'
         source.mkdir()
@@ -938,7 +963,9 @@ class ConsumerUiTests(unittest.TestCase):
         self.assertIsNone(self.window.active_op)
         self.assertEqual(self.window.batches[self.window.last_batch]['counts'], {'skipped': 1, 'success': 1})
         self.assertTrue(has_lrclib(self.window.workspace, 's1'))
-        self.assertIn('🌐', self.window.tree.topLevelItem(1).text(2))
+        from app.consumer import STATUS_ICONS_ROLE
+        badges = self.window.tree.topLevelItem(1).data(2, STATUS_ICONS_ROLE)
+        self.assertIn('cloud', [badge[0] for badge in badges])
 
     def test_download_preserves_local_source_and_offsets(self):
         row = dict(id=1, syncedLyrics='[00:01]downloaded', plainLyrics='downloaded')
@@ -1662,6 +1689,24 @@ class ConsumerUiTests(unittest.TestCase):
             view._depth_error(key, 'test failure')
         self.assertIn('深度處理失敗', view.background_status.text())
         self.assertEqual(view.background_status.toolTip(), 'test failure')
+        view.close()
+
+    def test_prepared_cache_replaces_old_or_failed_playback_result(self):
+        view = self.karaoke_fixture()
+        view.depth_enabled = True
+        view.canvas.motion_enabled = True
+        key = ('photo.png', 1, 2)
+        view._depth_results[key] = {'mask': 'old.png'}
+        view._depth_failed.add(key)
+        current = {'mask': 'new.png', 'method': 'character'}
+        with patch.object(view, '_depth_current_key', return_value=key), \
+             patch('app.model_store.ModelStore.ready', return_value=True), \
+             patch('app.depth_cache.lookup', return_value=current), \
+             patch.object(view, '_apply_depth_result') as apply:
+            view._start_depth_current()
+        apply.assert_called_once_with(current)
+        self.assertNotIn(key, view._depth_failed)
+        self.assertEqual(view._depth_results[key], current)
         view.close()
 
     def test_background_waits_briefly_for_current_depth(self):
