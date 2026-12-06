@@ -183,7 +183,6 @@ class BootstrapPoc : Form {
         Stage("preparing",component);
         Directory.CreateDirectory(P(".app_data/logs")); Directory.CreateDirectory(P(".app_data/cache/tmp"));
         using(var exclusive = new FileStream(P(".app_data/bootstrap.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) {
-            if(RuntimeReady(component)) return;
             string version = component == "styling" ? "3.11.16" : "3.10.21";
             string folder = P(".runtime/" + component), python = Path.Combine(folder,"python.exe");
             string requirements = P("scripts/requirements-" + component + "-windows.lock.txt");
@@ -210,6 +209,10 @@ class BootstrapPoc : Form {
             int packageStatus=Run(python,Q(P("scripts/check_runtime.py")) + " " + Q(requirements),true);
             if(packageStatus != 0 && packageStatus != 1) throw new Exception("Could not check pinned packages for " + component + ". See .app_data/logs/bootstrap.log");
             if(packageStatus==1) {
+                // A previous successful installation may have been damaged or
+                // interrupted later. Do not leave its ready marker behind.
+                string readyStamp=P(".app_data/bootstrap-" + component + ".ready");
+                if(File.Exists(readyStamp)) File.Delete(readyStamp);
                 if(!File.Exists(uv) || !File.Exists(stamp) || Hash(uv) != File.ReadAllText(stamp).Trim()) DownloadUv();
                 Run(uv,"--version");
                 string index = component == "ui" ? "" : " --extra-index-url https://download.pytorch.org/whl/" + (component == "styling" ? "cu128" : "cu124") + " --index-strategy unsafe-best-match";

@@ -921,5 +921,6 @@
   "加入歌": "Add song",
   "加入純伴奏到歌單": "Add instrumental to playlist",
   "請先分離人聲並準備伴奏": "Separate vocals and prepare the instrumental first",
-  "刪除後無法復原；若曾手動放入檔案，請先檢查清單中的目錄。": "Deletion is permanent. If you added files manually, check the listed folders first."
+  "刪除後無法復原；若曾手動放入檔案，請先檢查清單中的目錄。": "Deletion is permanent. If you added files manually, check the listed folders first.",
+  "歌曲資料讀取失敗": "Unable to read song data"
 }

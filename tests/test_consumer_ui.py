@@ -51,6 +51,32 @@ class Reply(QObject):
 
 
 class ConsumerUiTests(unittest.TestCase):
+    def test_bad_song_data_does_not_hide_following_songs(self):
+        self.populate(3)
+        catalog = self.window.workspace / 'songs' / 's1' / 'catalog.json'
+        catalog.parent.mkdir(parents=True, exist_ok=True)
+        catalog.write_text('{broken', encoding='utf-8')
+        with self.assertLogs(level='ERROR'):
+            self.window.refresh_tree()
+        self.assertEqual(self.window.tree.topLevelItemCount(), 3)
+        bad = self.window.tree.topLevelItem(1)
+        self.assertTrue(bad.isDisabled())
+        self.assertTrue(bad.toolTip(1))
+        self.assertEqual(self.window.tree.topLevelItem(2).text(0), 'Song 2  —  Singer')
+        self.assertFalse(self.window.tree.signalsBlocked())
+
+    def test_song_covers_have_fixed_dimensions_and_row_height(self):
+        from PySide6.QtGui import QPixmap
+        from app.consumer import cover_icon
+        image = QPixmap(400, 100)
+        image.fill(Qt.GlobalColor.red)
+        path = self.root / 'large.png'
+        self.assertTrue(image.save(str(path)))
+        self.assertEqual(cover_icon(str(path)).availableSizes()[0].width(), 48)
+        self.populate(3)
+        for i in range(3):
+            self.assertGreaterEqual(self.window.tree.visualItemRect(self.window.tree.topLevelItem(i)).height(), 56)
+
     def test_add_song_uses_instrumental_and_requires_available_backing(self):
         self.populate(1)
         root = self.window.tree.topLevelItem(0)

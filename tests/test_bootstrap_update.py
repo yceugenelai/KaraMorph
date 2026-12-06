@@ -159,6 +159,18 @@ class BootstrapUpdateTests(unittest.TestCase):
         lock = self.root / 'scripts/requirements-styling-windows.lock.txt'
         self.assertEqual((self.root / '.app_data/bootstrap-styling.ready').read_text(), hashlib.sha256(lock.read_bytes()).hexdigest())
 
+    def test_matching_ready_marker_does_not_skip_missing_packages(self):
+        lock = self.root / 'scripts/requirements-styling-windows.lock.txt'
+        (self.root / '.app_data/bootstrap-styling.ready').write_text(hashlib.sha256(lock.read_bytes()).hexdigest(), encoding='utf-8')
+        (self.root / 'package-status.txt').write_text('1', encoding='utf-8')
+        result = self.prepare()
+        self.assertEqual(result.returncode, 0)
+        calls = (self.root / 'calls.txt').read_text(encoding='utf-8')
+        self.assertIn('check_runtime.py', calls)
+        self.assertIn('pip install', calls)
+        self.assertNotIn('python install', calls)
+        self.assertEqual((self.root / '.runtime/styling/Lib/site-packages/keep.txt').read_text(), 'existing package')
+
     def test_already_installed_pins_do_not_need_uv(self):
         (self.root / 'package-status.txt').write_text('0', encoding='utf-8')
         (self.root / '.tools/bin/uv.exe').unlink()
@@ -238,6 +250,7 @@ class BootstrapUpdateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / '.app_data/bootstrap-selection.json').read_text(), selection)
         self.assertEqual((self.root / '.app_data/bootstrap-styling.ready').read_text(), 'old lock hash')
+        self.assertFalse((self.root / '.app_data/bootstrap-ui.ready').exists())
 
     def test_bootstrap_archive_includes_runtime_checker(self):
         from scripts.build_bootstrap_poc import package

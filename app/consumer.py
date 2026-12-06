@@ -3,6 +3,7 @@
 from app.i18n import t
 from app.i18n import LANGUAGES, configure, language, preset_label, translate_in
 import base64
+import logging
 import shutil
 import sys
 import time
@@ -10,7 +11,7 @@ import uuid
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QBuffer, QByteArray, QEventLoop, QIODevice, QObject, QPoint, QProcess, QRect, QRunnable, QThreadPool, QTimer, Qt, QUrl, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QEventLoop, QIODevice, QObject, QPoint, QProcess, QRect, QSize, QRunnable, QThreadPool, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QIcon, QPainter, QPixmap
 from PySide6.QtMultimedia import QtAudio, QAudioFormat, QAudioOutput, QAudioSink, QMediaDevices, QMediaPlayer
 from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
@@ -156,13 +157,22 @@ class LibraryScan(QRunnable):
 
 def cover_icon(path: str | None) -> QIcon:
     if path and Path(path).is_file():
-        return QIcon(path)
-    pixmap = QPixmap(72, 72)
+        original = QPixmap(path)
+        if not original.isNull():
+            scaled = original.scaled(48, 48, Qt.AspectRatioMode.KeepAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation)
+            canvas = QPixmap(48, 48)
+            canvas.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(canvas)
+            painter.drawPixmap((48 - scaled.width()) // 2, (48 - scaled.height()) // 2, scaled)
+            painter.end()
+            return QIcon(canvas)
+    pixmap = QPixmap(48, 48)
     pixmap.fill(QColor("#314b63"))
     painter = QPainter(pixmap)
     painter.setPen(QColor("#ffffff"))
     font = painter.font()
-    font.setPixelSize(38)
+    font.setPixelSize(26)
     painter.setFont(font)
     painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "♫")
     painter.end()
@@ -574,7 +584,7 @@ class ConsumerWindow(QMainWindow):
         for column in (4, 5, 6):
             self.tree.header().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         self.tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self.tree.setIconSize(QPixmap(54, 54).size())
+        self.tree.setIconSize(QSize(48, 48))
         self.tree.itemSelectionChanged.connect(self._update_selection)
         self.tree.itemChanged.connect(lambda *_: self._update_selection())
         self.tree.setExpandsOnDoubleClick(False)
@@ -1340,78 +1350,92 @@ class ConsumerWindow(QMainWindow):
         self.preview_checks = {}
         self.preview_buttons = {}
         for song in self.songs:
-            song_id = song["id"]
-            catalog = load_catalog(self.workspace, song_id)
-            state = self.job_state.get(song_id)
-            summary = state or (t('✓ 有伴奏') if catalog.get("separation") else t('○ 尚未分離'))
-            variant_badges, variant_details = self._variant_indicators(catalog)
-            status_details = ([t('有伴奏')] if catalog.get('separation') else []) + variant_details
-            if state: status_details.append(state)
-            if not song.get('available', True): status_details.append(t('⚠ 來源檔案無法使用'))
-            display_name = song["title"] + (f"  —  {song['artist']}" if song.get("artist") else "")
-            lyrics_label, _ = lyric_status(self.workspace, song_id)
-            word_selected = lyrics_label == f"{t('逐字歌詞')} · {t('同步')}"
-            word_exists = (assets_dir(self.workspace, song_id)/'word_lyrics.json').is_file()
-            if word_selected:
-                lyrics_label = t('同步')
-            root = QTreeWidgetItem(self.tree, [display_name, summary, lyrics_label, "", "", ""])
-            root.setData(1, STATUS_ICONS_ROLE, variant_badges)
-            root.setData(1, STATUS_DETAILS_ROLE, status_details)
-            root.setToolTip(1, status_tooltip(status_details))
-            lyric_badges = []
-            if word_exists:
-                lyric_badges.append(('word_lyrics', '#176da9' if word_selected else '#8090a0'))
-            if has_lrclib(self.workspace, song_id):
-                lyric_badges.append(('cloud', '#176da9'))
-            root.setData(2, STATUS_ICONS_ROLE, lyric_badges)
-            if check_depth:
-                self._set_depth_indicator(root, song_id)
-                self._queue_depth_states[song_id] = root.data(1, DEPTH_STATUS_ROLE)
-            _, lyric_details = self._lyric_indicators(song_id)
-            root.setToolTip(2, status_tooltip(lyric_details))
-            root.setIcon(0, cover_icon(self.song_thumbnail(song)))
-            root.setToolTip(0, " · ".join(x for x in (song.get("artist"), song.get("album"), song["path"]) if x))
-            root.setData(0, Qt.ItemDataRole.UserRole, song_id)
-            root.setFlags(root.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            root.setCheckState(0, Qt.CheckState.Checked if song_id in checked else Qt.CheckState.Unchecked)
-            self.tree.setItemWidget(root, 5, self._icon_button('style', t('製作版本'), lambda _, sid=song_id: self.open_version_dialog([sid])))
-            self.tree.setItemWidget(root, 6, self._icon_button('assets', t('素材'), lambda _, sid=song_id: self.edit_song_assets(sid)))
-            if state:
-                root.setForeground(1, QColor("#176da9" if "⚠" not in state else "#b54c25"))
-                font = root.font(1)
-                font.setBold(True)
-                root.setFont(1, font)
-            if not song.get("available", True):
-                root.setText(1, t('⚠ 來源檔案無法使用'))
-            else:
-                self.tree.setItemWidget(root, 3, self._preview_widget(song_id, "original", False))
-            add_row = self._compact_button(t('加入歌'), lambda _, sid=song_id: self.add_song_to_queue(sid), 120)
-            add_button = add_row.findChild(QPushButton)
-            has_backing = self.version_path(song_id, 'instrumental') is not None
-            add_button.setEnabled(has_backing)
-            add_button.setToolTip(t('加入純伴奏到歌單') if has_backing else t('請先分離人聲並準備伴奏'))
-            self.tree.setItemWidget(root, 4, add_row)
-            self._add_version(root, song, "original", t('原曲'), Path(song["path"]))
-            separation = catalog.get("separation")
-            if separation:
-                self._add_version(root, song, "instrumental", t('純伴奏'), Path(separation["manifest"]["stems"]["instrumental"]))
-            variants_by_id = {item["id"]: item for item in catalog.get("variants", [])}
-            for variant in catalog.get("variants", []):
-                self._add_version(root, song, variant["id"], version_label(variant, variants_by_id), Path(variant["audio_path"]))
-            recordings = load_recordings(self.workspace, song_id, self.profiles.active)
-            if recordings:
-                group = QTreeWidgetItem(root, [t('錄音 ({p0})', p0=len(recordings)), "", "—", "", "", ""])
-                group.setData(0, Qt.ItemDataRole.UserRole, ("recordings", song_id))
-                labels = {"original": t('原曲'), "instrumental": t('純伴奏')}
-                labels.update({variant["id"]: version_label(variant, variants_by_id)
-                               for variant in catalog.get("variants", [])})
-                for index, recording in enumerate(recordings, 1):
-                    version = labels.get(recording.get("variant_id"), t('原版本已遺失'))
-                    take = QTreeWidgetItem(group, [t('錄音 {p0} · {p1}', p0=index, p1=recording.get('started_at', '')[:16]),
-                                                   version, "—", "", "", ""])
-                    take.setData(0, Qt.ItemDataRole.UserRole, ("recording", song_id, recording["session_id"]))
-                    self.tree.setItemWidget(take, 3, self._button(t('試聽'), lambda _, sid=song_id, rid=recording["session_id"]: self.preview_recording(sid, rid)))
-            root.setExpanded(song_id in self.expanded_song_ids)
+            previous_count = self.tree.topLevelItemCount()
+            try:
+                song_id = song["id"]
+                catalog = load_catalog(self.workspace, song_id)
+                state = self.job_state.get(song_id)
+                summary = state or (t('✓ 有伴奏') if catalog.get("separation") else t('○ 尚未分離'))
+                variant_badges, variant_details = self._variant_indicators(catalog)
+                status_details = ([t('有伴奏')] if catalog.get('separation') else []) + variant_details
+                if state: status_details.append(state)
+                if not song.get('available', True): status_details.append(t('⚠ 來源檔案無法使用'))
+                display_name = song["title"] + (f"  —  {song['artist']}" if song.get("artist") else "")
+                lyrics_label, _ = lyric_status(self.workspace, song_id)
+                word_selected = lyrics_label == f"{t('逐字歌詞')} · {t('同步')}"
+                word_exists = (assets_dir(self.workspace, song_id)/'word_lyrics.json').is_file()
+                if word_selected:
+                    lyrics_label = t('同步')
+                root = QTreeWidgetItem(self.tree, [display_name, summary, lyrics_label, "", "", ""])
+                root.setSizeHint(0, QSize(48, 56))
+                root.setSizeHint(6, QSize(48, 56))
+                root.setData(1, STATUS_ICONS_ROLE, variant_badges)
+                root.setData(1, STATUS_DETAILS_ROLE, status_details)
+                root.setToolTip(1, status_tooltip(status_details))
+                lyric_badges = []
+                if word_exists:
+                    lyric_badges.append(('word_lyrics', '#176da9' if word_selected else '#8090a0'))
+                if has_lrclib(self.workspace, song_id):
+                    lyric_badges.append(('cloud', '#176da9'))
+                root.setData(2, STATUS_ICONS_ROLE, lyric_badges)
+                if check_depth:
+                    self._set_depth_indicator(root, song_id)
+                    self._queue_depth_states[song_id] = root.data(1, DEPTH_STATUS_ROLE)
+                _, lyric_details = self._lyric_indicators(song_id)
+                root.setToolTip(2, status_tooltip(lyric_details))
+                root.setIcon(0, cover_icon(self.song_thumbnail(song)))
+                root.setToolTip(0, " · ".join(x for x in (song.get("artist"), song.get("album"), song["path"]) if x))
+                root.setData(0, Qt.ItemDataRole.UserRole, song_id)
+                root.setFlags(root.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                root.setCheckState(0, Qt.CheckState.Checked if song_id in checked else Qt.CheckState.Unchecked)
+                self.tree.setItemWidget(root, 5, self._icon_button('style', t('製作版本'), lambda _, sid=song_id: self.open_version_dialog([sid])))
+                self.tree.setItemWidget(root, 6, self._icon_button('assets', t('素材'), lambda _, sid=song_id: self.edit_song_assets(sid)))
+                if state:
+                    root.setForeground(1, QColor("#176da9" if "⚠" not in state else "#b54c25"))
+                    font = root.font(1)
+                    font.setBold(True)
+                    root.setFont(1, font)
+                if not song.get("available", True):
+                    root.setText(1, t('⚠ 來源檔案無法使用'))
+                else:
+                    self.tree.setItemWidget(root, 3, self._preview_widget(song_id, "original", False))
+                add_row = self._compact_button(t('加入歌'), lambda _, sid=song_id: self.add_song_to_queue(sid), 120)
+                add_button = add_row.findChild(QPushButton)
+                has_backing = self.version_path(song_id, 'instrumental') is not None
+                add_button.setEnabled(has_backing)
+                add_button.setToolTip(t('加入純伴奏到歌單') if has_backing else t('請先分離人聲並準備伴奏'))
+                self.tree.setItemWidget(root, 4, add_row)
+                self._add_version(root, song, "original", t('原曲'), Path(song["path"]))
+                separation = catalog.get("separation")
+                if separation:
+                    self._add_version(root, song, "instrumental", t('純伴奏'), Path(separation["manifest"]["stems"]["instrumental"]))
+                variants_by_id = {item["id"]: item for item in catalog.get("variants", [])}
+                for variant in catalog.get("variants", []):
+                    self._add_version(root, song, variant["id"], version_label(variant, variants_by_id), Path(variant["audio_path"]))
+                recordings = load_recordings(self.workspace, song_id, self.profiles.active)
+                if recordings:
+                    group = QTreeWidgetItem(root, [t('錄音 ({p0})', p0=len(recordings)), "", "—", "", "", ""])
+                    group.setData(0, Qt.ItemDataRole.UserRole, ("recordings", song_id))
+                    labels = {"original": t('原曲'), "instrumental": t('純伴奏')}
+                    labels.update({variant["id"]: version_label(variant, variants_by_id)
+                                   for variant in catalog.get("variants", [])})
+                    for index, recording in enumerate(recordings, 1):
+                        version = labels.get(recording.get("variant_id"), t('原版本已遺失'))
+                        take = QTreeWidgetItem(group, [t('錄音 {p0} · {p1}', p0=index, p1=recording.get('started_at', '')[:16]),
+                                                       version, "—", "", "", ""])
+                        take.setData(0, Qt.ItemDataRole.UserRole, ("recording", song_id, recording["session_id"]))
+                        self.tree.setItemWidget(take, 3, self._button(t('試聽'), lambda _, sid=song_id, rid=recording["session_id"]: self.preview_recording(sid, rid)))
+                root.setExpanded(song_id in self.expanded_song_ids)
+            except Exception as error:
+                logging.exception("Could not display song %s", song.get('id'))
+                while self.tree.topLevelItemCount() > previous_count:
+                    self.tree.takeTopLevelItem(previous_count)
+                row = QTreeWidgetItem(self.tree, [song.get('title', ''), t('歌曲資料讀取失敗')])
+                row.setData(0, Qt.ItemDataRole.UserRole, song.get('id'))
+                row.setToolTip(1, str(error))
+                row.setSizeHint(0, QSize(48, 56))
+                row.setSizeHint(6, QSize(48, 56))
+                row.setDisabled(True)
         self.tree.blockSignals(False)
         self._restore_tree_view(view)
         self._update_selection()
@@ -1521,6 +1545,8 @@ class ConsumerWindow(QMainWindow):
     def _add_version(self, parent, song, variant_id, label, path):
         available = path.is_file() and (variant_id != "original" or song.get("available", True))
         item = QTreeWidgetItem(parent, [label, t('✓ 可播放') if available else t('⚠ 檔案遺失'), parent.text(2), "", "", ""])
+        item.setSizeHint(0, QSize(48, 56))
+        item.setSizeHint(6, QSize(48, 56))
         item.setToolTip(2, parent.toolTip(2))
         item.setData(2, STATUS_ICONS_ROLE, parent.data(2, STATUS_ICONS_ROLE))
         item.setIcon(0, cover_icon(self.song_thumbnail(song)))

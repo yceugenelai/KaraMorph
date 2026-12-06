@@ -18,6 +18,8 @@ For a manual update, close the application and setup window, back up data, then 
 
 Settings → Check installation integrity reports environment sizes, required runtime packages, model file sizes and verification receipts. An unverified model can be checked again in model management; a size alone does not verify its contents.
 
+If a runtime is incomplete, open Settings → Manage installation, select its feature, and start preparation. The installer checks the installed package versions again even if an older ready marker exists, and installs missing or mismatched packages without rebuilding the environment.
+
 ## Building from source
 
 The source repository intentionally contains no precompiled launcher or uv executable. Windows .NET Framework C# compiler is used to build the launcher. A developer Python with PySide6 can run the packaging script and render the executable icon; preparing the full AI development environment is not necessary. See [Python setup](DEVELOPMENT.md).
