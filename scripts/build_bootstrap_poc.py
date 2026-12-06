@@ -4,7 +4,10 @@ import hashlib
 import shutil
 import zipfile
 from pathlib import Path
-from export_source import source_paths
+try:
+    from .export_source import source_paths
+except ImportError:
+    from export_source import source_paths
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,7 +30,7 @@ def build(with_uv=False, repack=False):
         shutil.copy2(ROOT / name, target / name)
     scripts = target / 'scripts'
     scripts.mkdir()
-    for name in ('BootstrapPoc.cs', 'bootstrap_models.py', 'bootstrap_smoke.py', 'prepare_soundtouch.py', 'requirements-ui-windows.lock.txt',
+    for name in ('BootstrapPoc.cs', 'bootstrap_models.py', 'bootstrap_smoke.py', 'check_runtime.py', 'prepare_soundtouch.py', 'requirements-ui-windows.lock.txt',
                  'requirements-separation-windows.lock.txt', 'requirements-styling-windows.lock.txt'):
         shutil.copy2(ROOT / 'scripts' / name, scripts / name)
     shutil.copy2(ROOT / 'build/bootstrap-poc-seed/KaraMorph.exe', target / 'KaraMorph.exe')
@@ -46,7 +49,7 @@ def refresh(target):
         shutil.copytree(ROOT / directory, target / directory, dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     for name in ('run_app.py', 'runtime_config.py', 'LICENSE', 'README.md', 'README.zh-TW.md', 'README.ja.md', 'THIRD_PARTY_NOTICES.md'):
         shutil.copy2(ROOT / name, target / name)
-    for name in ('BootstrapPoc.cs', 'bootstrap_models.py', 'bootstrap_smoke.py', 'prepare_soundtouch.py', 'requirements-ui-windows.lock.txt', 'requirements-separation-windows.lock.txt', 'requirements-styling-windows.lock.txt'):
+    for name in ('BootstrapPoc.cs', 'bootstrap_models.py', 'bootstrap_smoke.py', 'check_runtime.py', 'prepare_soundtouch.py', 'requirements-ui-windows.lock.txt', 'requirements-separation-windows.lock.txt', 'requirements-styling-windows.lock.txt'):
         shutil.copy2(ROOT / 'scripts' / name, target / 'scripts' / name)
     shutil.copy2(ROOT / 'build/bootstrap-poc-seed/KaraMorph.exe', target / 'KaraMorph.exe')
     (target / 'bootstrap-launcher.json').write_text('{"version": 2}\n', encoding='utf-8')
@@ -57,7 +60,7 @@ def package(target, with_uv):
     archive = target.with_suffix('.zip')
     # Collect from the current source list, not an old staging tree. This
     # prevents removed/archived files from returning in a repacked archive.
-    scripts = {'BootstrapPoc.cs', 'bootstrap_models.py', 'bootstrap_smoke.py', 'prepare_soundtouch.py', 'requirements-ui-windows.lock.txt',
+    scripts = {'BootstrapPoc.cs', 'bootstrap_models.py', 'bootstrap_smoke.py', 'check_runtime.py', 'prepare_soundtouch.py', 'requirements-ui-windows.lock.txt',
                'requirements-separation-windows.lock.txt', 'requirements-styling-windows.lock.txt'}
     files = []
     for source in source_paths(ROOT):

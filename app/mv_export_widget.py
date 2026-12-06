@@ -508,13 +508,16 @@ class MvExportWidget(QWidget):
         source = self.current()
         take = source['take'] if source and source['kind'] == 'recording' else {}
         settings = dict(getattr(self.controller, 'settings', {}))
+        from app.animation_choices import load_choices, image_mode, image_settings_for, choose_result
+        choices = load_choices(self.workspace, self.song_id) if self.song_id else {}
         depth_results = {}
         images = {scene.image for scene in self.scenes if scene.image is not None}
         if self.depth_motion.isChecked():
             model = ROOT / 'models/depth/Depth-Anything-V2-Small-hf'
             cache = ROOT / '.app_data/cache/depth-motion'
             for image in images:
-                result = lookup_depth(cache, image, model, settings)
+                mode = image_mode(choices, image)
+                result = choose_result(lookup_depth(cache, image, model, image_settings_for(settings, mode)), mode)
                 if result and not QImage(result['mask']).isNull():
                     depth_results[image] = result
             self.depth_info.setText(t('深度遮罩已準備 {p0}／{p1} 張；匯出前會處理其餘圖片。',
@@ -576,8 +579,10 @@ class MvExportWidget(QWidget):
             if not ModelStore(settings).ready('depth') or not python:
                 self.status.setText(t('深度模型或執行元件未準備；請至模型與元件管理準備，或取消勾選深度背景動畫。'))
                 return
+            from app.animation_choices import load_choices
             self._pending_export = {'source': source, 'filename': Path(filename), 'renderer': renderer,
-                                    'settings': settings, 'python': python}
+                                    'settings': settings, 'python': python,
+                                    'choices': load_choices(self.workspace, self.song_id)}
             self._depth_queue = missing
             self._depth_total = len(missing)
             self.preparing_depth = True
@@ -611,8 +616,10 @@ class MvExportWidget(QWidget):
         image = self._depth_queue.pop(0)
         index = self._depth_total - len(self._depth_queue)
         self.status.setText(t('正在準備深度遮罩 {p0}／{p1}：{p2}', p0=index, p1=self._depth_total, p2=image.name))
+        from app.animation_choices import image_mode, image_settings_for
+        settings = image_settings_for(pending['settings'], image_mode(pending.get('choices', {}), image))
         task = DepthMotionTask(image, pending['python'], ROOT / 'models/depth/Depth-Anything-V2-Small-hf',
-                               self, settings=pending['settings'])
+                               self, settings=settings)
         self._depth_task = task
         task.ready.connect(lambda _path, result, image=image: self._depth_prepared(image, result))
         task.failed.connect(lambda message, image=image: self._depth_prepare_failed(image, message))
@@ -623,12 +630,19 @@ class MvExportWidget(QWidget):
             return
         self._depth_task = None
         pending = self._pending_export
+        from app.animation_choices import image_mode, image_settings_for, choose_result
+        mode = image_mode(pending.get('choices', {}), image)
         checked = lookup_depth(ROOT / '.app_data/cache/depth-motion', image,
-                               ROOT / 'models/depth/Depth-Anything-V2-Small-hf', pending['settings'])
+                               ROOT / 'models/depth/Depth-Anything-V2-Small-hf', image_settings_for(pending['settings'], mode))
+        # A failed optional character step may use a fresh depth result for this
+        # export, but must not persist it as a character cache hit.
+        if (not checked and result.get('character_error') and result.get('source_unchanged') and
+                Path(result.get('mask', '')).resolve().parent == (ROOT / '.app_data/cache/depth-motion').resolve()):
+            checked = result
         if not checked or checked.get('mask') != result.get('mask') or QImage(checked['mask']).isNull():
             self._depth_prepare_failed(image, t('圖片、模型或快取已變更，或遮罩無法讀取。'))
             return
-        pending['renderer'].depth_results[image] = checked
+        pending['renderer'].depth_results[image] = choose_result(checked, mode)
         self.progress.setValue(self._depth_total - len(self._depth_queue))
         QTimer.singleShot(0, self._prepare_next_depth)
 

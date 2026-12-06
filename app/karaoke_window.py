@@ -8,8 +8,8 @@ import random
 import time
 
 import numpy as np
-from PySide6.QtCore import QElapsedTimer, QEvent, QRectF, QSize, QTimer, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QLinearGradient, QPainter, QPixmap
+from PySide6.QtCore import QElapsedTimer, QEvent, QPointF, QRectF, QSize, QTimer, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QLinearGradient, QPainter, QPixmap, QPolygonF, QTransform
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QProgressBar, QPushButton, QSizePolicy, QSlider, QSpinBox, QVBoxLayout, QWidget, QWidgetAction
 from PySide6.QtMultimedia import QMediaPlayer
 from app.ui_icons import icon
@@ -73,6 +73,14 @@ class KaraokeCanvas(QWidget):
         self.depth_motion_factor = 1.0
         self.depth_strength = .3
         self.depth_speed = .4
+        self.character_pose_points = []
+        self.character_pose_background = None
+        self.character_pose_foreground = None
+        self.character_pose_fallback_mask = None
+        self._character_scaled_key = None
+        self._character_scaled_layers = None
+        self._character_fallback_key = None
+        self._character_scaled_fallback = None
         self._depth_mask_key = None
         self._scaled_depth_mask = None
         self.previous_background_frame = None
@@ -118,7 +126,7 @@ class KaraokeCanvas(QWidget):
                 self._background_key = key
             scaled = self._scaled_background
             if self.motion_enabled and self.depth_mask is not None and not self.depth_mask.isNull():
-                from app.depth_motion import strip_offset
+                from app.depth_motion import pose_control_vectors, strip_offset
                 mask_key = (self.depth_mask.cacheKey(), scaled.width(), scaled.height())
                 if mask_key != self._depth_mask_key:
                     self._scaled_depth_mask = self.depth_mask.scaled(
@@ -127,8 +135,22 @@ class KaraokeCanvas(QWidget):
                     self._depth_mask_key = mask_key
                 left = (rect.width() - scaled.width()) // 2
                 top = (rect.height() - scaled.height()) // 2
+                pose = bool(self.character_pose_points and self.character_pose_background and
+                            self.character_pose_foreground and not self.character_pose_background.isNull() and
+                            not self.character_pose_foreground.isNull())
+                if pose:
+                    pose_key = (self.character_pose_background.cacheKey(), self.character_pose_foreground.cacheKey(),
+                                scaled.width(), scaled.height())
+                    if pose_key != self._character_scaled_key:
+                        self._character_scaled_layers = tuple(p.scaled(
+                            scaled.size(), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                            for p in (self.character_pose_background, self.character_pose_foreground))
+                        self._character_scaled_key = pose_key
+                    base, pose_source = self._character_scaled_layers
+                else:
+                    base, pose_source = scaled, None
                 if self.drift is None:
-                    painter.drawPixmap(left, top, scaled)
+                    painter.drawPixmap(left, top, base)
                 moving = QPixmap(scaled.size())
                 moving.fill(Qt.GlobalColor.transparent)
                 layer = QPainter(moving)
@@ -136,26 +158,98 @@ class KaraokeCanvas(QWidget):
                 scale = scaled.height() / 1080
                 strip = max(1, round(12 * scale))
                 pad = max(2, math.ceil(32 * self.depth_strength * self.depth_motion_factor * scale) + 2)
-                for y in range(0, scaled.height(), strip):
-                    height = min(strip, scaled.height() - y)
-                    x0, v0 = strip_offset(self.motion_ms, y / scaled.height(),
-                                          strength=self.depth_strength * self.depth_motion_factor, speed=self.depth_speed)
-                    x1, v1 = strip_offset(self.motion_ms, (y + height) / scaled.height(),
-                                          strength=self.depth_strength * self.depth_motion_factor, speed=self.depth_speed)
-                    sy0 = max(0.0, min(float(scaled.height() - 1), y + v0 * scale))
-                    sy1 = max(sy0 + .01, min(float(scaled.height()), y + height + v1 * scale))
-                    layer.save()
-                    layer.setClipRect(QRectF(0, y, scaled.width(), height))
-                    layer.translate(x0 * scale, y)
-                    layer.shear((x1 - x0) * scale / height, 0)
-                    layer.drawPixmap(QRectF(0, 0, scaled.width(), height), scaled,
-                                     QRectF(0, sy0, scaled.width(), sy1 - sy0))
-                    layer.drawPixmap(QRectF(-pad, 0, pad, height), scaled, QRectF(0, sy0, 1, sy1 - sy0))
-                    layer.drawPixmap(QRectF(scaled.width(), 0, pad, height), scaled,
-                                     QRectF(scaled.width() - 1, sy0, 1, sy1 - sy0))
-                    layer.restore()
-                layer.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
-                layer.drawPixmap(0, 0, self._scaled_depth_mask)
+                if pose:
+                    # Warp a mesh with shared vertices so neighboring cells follow
+                    # the same boundary instead of translating independently.
+                    if self.character_pose_fallback_mask and not self.character_pose_fallback_mask.isNull():
+                        fallback_key = (self.character_pose_fallback_mask.cacheKey(), scaled.width(), scaled.height())
+                        if fallback_key != self._character_fallback_key:
+                            self._character_scaled_fallback = self.character_pose_fallback_mask.scaled(
+                                scaled.size(), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
+                            self._character_fallback_key = fallback_key
+                        fallback = QPixmap(scaled.size())
+                        fallback.fill(Qt.GlobalColor.transparent)
+                        fallback_layer = QPainter(fallback)
+                        fallback_layer.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                        for y in range(0, scaled.height(), strip):
+                            height = min(strip, scaled.height() - y)
+                            x0, v0 = strip_offset(self.motion_ms, y / scaled.height(),
+                                                  strength=self.depth_strength * self.depth_motion_factor, speed=self.depth_speed)
+                            x1, v1 = strip_offset(self.motion_ms, (y + height) / scaled.height(),
+                                                  strength=self.depth_strength * self.depth_motion_factor, speed=self.depth_speed)
+                            sy0 = max(0.0, min(float(scaled.height() - 1), y + v0 * scale))
+                            sy1 = max(sy0 + .01, min(float(scaled.height()), y + height + v1 * scale))
+                            fallback_layer.save()
+                            fallback_layer.setClipRect(QRectF(0, y, scaled.width(), height))
+                            fallback_layer.translate(x0 * scale, y)
+                            fallback_layer.shear((x1 - x0) * scale / height, 0)
+                            fallback_layer.drawPixmap(QRectF(0, 0, scaled.width(), height), base,
+                                                      QRectF(0, sy0, scaled.width(), sy1 - sy0))
+                            fallback_layer.restore()
+                        fallback_layer.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+                        fallback_layer.drawPixmap(0, 0, self._character_scaled_fallback)
+                        fallback_layer.end()
+                        layer.drawPixmap(0, 0, fallback)
+                    width, full_height = scaled.width(), scaled.height()
+                    tile = max(24, round(72 * scale))
+                    radius = max(20 * scale, min(width, full_height) * .16)
+                    controls = pose_control_vectors(self.motion_ms, self.character_pose_points,
+                                                    self.depth_strength * self.depth_motion_factor,
+                                                    self.depth_speed)
+                    xs = list(range(0, width, tile)) + [width]
+                    ys = list(range(0, full_height, tile)) + [full_height]
+                    vertices = []
+                    for y in ys:
+                        row = []
+                        for x in xs:
+                            dx = dy = total_weight = 0.0
+                            for px, py, control_x, control_y in controls:
+                                distance = ((x-px*width)**2 + (y-py*full_height)**2)
+                                weight = math.exp(-distance/(2*radius*radius))
+                                dx += weight*control_x
+                                dy += weight*control_y
+                                total_weight += weight
+                            # Overlapping joints cannot multiply the requested intensity.
+                            normalization = max(1.0, total_weight)
+                            dx *= scale / normalization
+                            dy *= scale / normalization
+                            row.append(QPointF(x + dx, y + dy))
+                        vertices.append(row)
+                    for yi in range(len(ys)-1):
+                        y, th = ys[yi], ys[yi+1]-ys[yi]
+                        for xi in range(len(xs)-1):
+                            x, tw = xs[xi], xs[xi+1]-xs[xi]
+                            source = QPolygonF([QPointF(x,y), QPointF(x+tw,y),
+                                                QPointF(x+tw,y+th), QPointF(x,y+th)])
+                            target = QPolygonF([vertices[yi][xi], vertices[yi][xi+1],
+                                                vertices[yi+1][xi+1], vertices[yi+1][xi]])
+                            transform = QTransform()
+                            if QTransform.quadToQuad(source, target, transform):
+                                layer.setTransform(transform)
+                                layer.drawPixmap(QRectF(x,y,tw,th), pose_source, QRectF(x,y,tw,th))
+                    layer.resetTransform()
+                else:
+                    for y in range(0, scaled.height(), strip):
+                        height = min(strip, scaled.height() - y)
+                        x0, v0 = strip_offset(self.motion_ms, y / scaled.height(),
+                                              strength=self.depth_strength * self.depth_motion_factor, speed=self.depth_speed)
+                        x1, v1 = strip_offset(self.motion_ms, (y + height) / scaled.height(),
+                                              strength=self.depth_strength * self.depth_motion_factor, speed=self.depth_speed)
+                        sy0 = max(0.0, min(float(scaled.height() - 1), y + v0 * scale))
+                        sy1 = max(sy0 + .01, min(float(scaled.height()), y + height + v1 * scale))
+                        layer.save()
+                        layer.setClipRect(QRectF(0, y, scaled.width(), height))
+                        layer.translate(x0 * scale, y)
+                        layer.shear((x1 - x0) * scale / height, 0)
+                        layer.drawPixmap(QRectF(0, 0, scaled.width(), height), scaled,
+                                         QRectF(0, sy0, scaled.width(), sy1 - sy0))
+                        layer.drawPixmap(QRectF(-pad, 0, pad, height), scaled, QRectF(0, sy0, 1, sy1 - sy0))
+                        layer.drawPixmap(QRectF(scaled.width(), 0, pad, height), scaled,
+                                         QRectF(scaled.width() - 1, sy0, 1, sy1 - sy0))
+                        layer.restore()
+                if not pose:
+                    layer.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+                    layer.drawPixmap(0, 0, self._scaled_depth_mask)
                 layer.end()
                 if self.drift is None:
                     painter.drawPixmap(left, top, moving)
@@ -163,7 +257,7 @@ class KaraokeCanvas(QWidget):
                     combined = QPixmap(scaled.size())
                     combined.fill(Qt.GlobalColor.transparent)
                     composite = QPainter(combined)
-                    composite.drawPixmap(0, 0, scaled)
+                    composite.drawPixmap(0, 0, base)
                     composite.drawPixmap(0, 0, moving)
                     composite.end()
                     target = drift_rect(rect.width(), rect.height(), scaled.width(), scaled.height(), *self.drift)
@@ -307,6 +401,8 @@ class KaraokeWindow(QWidget):
                            "QPushButton:hover { background: #3a6281; }")
         self.canvas = KaraokeCanvas(self)
         self.images = []
+        self.animation_choices = {}
+        self._depth_task_mode = 'auto'
         self.image_index = 0
         self._image_order = []
         self.duration_ms = 0
@@ -341,7 +437,7 @@ class KaraokeWindow(QWidget):
         options = depth_settings(controller.settings)
         self.canvas.depth_strength = options['strength'] / 100
         self.canvas.depth_speed = options['speed'] / 100
-        self._depth_configuration = mask_options(controller.settings)
+        self._depth_configuration = (mask_options(controller.settings), bool(controller.settings.get('background_character_motion', True)))
         self._depth_task = None
         self._depth_task_key = None
         self._depth_task_started = 0.0
@@ -353,7 +449,7 @@ class KaraokeWindow(QWidget):
         options = depth_settings(self.controller.settings)
         self.canvas.depth_strength = options['strength'] / 100
         self.canvas.depth_speed = options['speed'] / 100
-        config = mask_options(self.controller.settings)
+        config = (mask_options(self.controller.settings), bool(self.controller.settings.get('background_character_motion', True)))
         if config != self._depth_configuration:
             if self._depth_task:
                 self._depth_task.cancel()
@@ -362,6 +458,7 @@ class KaraokeWindow(QWidget):
             self._depth_results.clear()
             self._depth_failed.clear()
             self.canvas.depth_mask = None
+            self.canvas.character_pose_points = []
             self._depth_configuration = config
         self.depth_enabled = bool(enabled)
         if not self.depth_enabled:
@@ -370,6 +467,7 @@ class KaraokeWindow(QWidget):
                 self._depth_task = None
                 self._depth_task_key = None
             self.canvas.depth_mask = None
+            self.canvas.character_pose_points = []
             self.motion_timer.setInterval(100)
             self._set_background_status(t('背景：一般動態') if self.canvas.motion_enabled else t('背景：靜態'))
         else:
@@ -401,33 +499,37 @@ class KaraokeWindow(QWidget):
         if key is None:
             self._set_background_status(t('背景：沒有圖片'))
             return
-        if key in self._depth_failed:
-            self._set_background_status(t('背景：一般動態 · 深度處理失敗'))
-            return
-        if key in self._depth_results:
-            self._apply_depth_result(self._depth_results[key])
-            return
         from runtime_config import ROOT
         from app.karaoke_assets import DepthMotionTask
         from app.model_store import ModelStore
         from app.depth_cache import lookup
+        from app.animation_choices import image_mode, image_settings_for, choose_result
+        mode = image_mode(self.animation_choices, key[0])
+        settings = image_settings_for(self.controller.settings, mode)
         model = ROOT / 'models/depth/Depth-Anything-V2-Small-hf'
         if not ModelStore(self.controller.settings).ready('depth'):
             self._set_background_status(t('背景：一般動態 · 深度模型未準備'),
                                         t('請至模型與元件管理準備背景深度動畫模型。'))
             return
-        cached = lookup(ROOT / '.app_data/cache/depth-motion', key[0], model, self.controller.settings)
+        cached = lookup(ROOT / '.app_data/cache/depth-motion', key[0], model, settings)
         if cached:
+            cached = choose_result(cached, mode)
             self._depth_results[key] = cached
+            self._depth_failed.discard(key)
             self._apply_depth_result(cached)
+            return
+        self._depth_results.pop(key, None)
+        if key in self._depth_failed:
+            self._set_background_status(t('背景：一般動態 · 深度處理失敗'))
             return
         python = self.controller.runtime('acestep_python')
         if not python:
             self._set_background_status(t('背景：一般動態 · 缺少執行元件'),
                                         t('請至設定中的管理安裝準備風格轉換執行元件。'))
             return
-        task = DepthMotionTask(key[0], python, model, self, settings=self.controller.settings)
+        task = DepthMotionTask(key[0], python, model, self, settings=settings)
         self._depth_task = task
+        self._depth_task_mode = mode
         self._depth_task_key = key
         self._depth_task_started = time.monotonic()
         self._set_background_status(t('背景：一般動態 · 深度處理中'),
@@ -442,11 +544,42 @@ class KaraokeWindow(QWidget):
             self._set_background_status(t('背景：一般動態 · 深度遮罩無效'))
             return
         self.canvas.depth_mask = mask
+        self.canvas.character_pose_points = result.get('pose_points', []) if result.get('method') == 'character_pose' else []
+        self.canvas.character_pose_background = QPixmap(str(result.get('pose_background', ''))) if self.canvas.character_pose_points else None
+        self.canvas.character_pose_foreground = QPixmap(str(result.get('pose_foreground', ''))) if self.canvas.character_pose_points else None
+        self.canvas.character_pose_fallback_mask = (depth_mask_pixmap(result['pose_fallback_mask'])
+                                                   if self.canvas.character_pose_points and result.get('pose_fallback_mask') else None)
+        if self.canvas.character_pose_points and (self.canvas.character_pose_background.isNull() or self.canvas.character_pose_foreground.isNull()):
+            self.canvas.character_pose_points = []
         self.canvas.depth_motion_factor = float(result.get('motion_factor', 1.0))
         names = {'near': 'A3-1', 'ground': 'A3-3', 'detrend': 'A3-4',
                  'inverse': 'A3-2', 'local': 'A3-7'}
         name = names.get(result.get('method'), 'A3')
         coverage = float(result.get('coverage', 0)) * 100
+        if result.get('character_error'):
+            self._set_background_status(t('背景：深度動畫 · 人物處理失敗'), str(result['character_error']))
+            self.motion_timer.setInterval(33)
+            self.canvas.update()
+            return
+        if result.get('method') in ('character', 'character_pose'):
+            self._set_background_status(t('背景：人物骨架動畫') if self.canvas.character_pose_points else t('背景：人物遮罩動畫'))
+            self.motion_timer.setInterval(33)
+            self.canvas.update()
+            return
+        from app.depth_cache import character_directory
+        from runtime_config import ROOT
+        if (self.controller.settings.get('background_character_motion', True) and
+                not character_directory(ROOT / 'models/depth/Depth-Anything-V2-Small-hf', self.controller.settings)):
+            self._set_background_status(t('背景：深度 {mode} · {coverage:.0f}%', mode=name, coverage=coverage) + ' · ' + t('人物模型未準備'),
+                                        t('請至模型與元件管理下載並校驗人物背景動畫模型。'))
+            self.motion_timer.setInterval(33)
+            self.canvas.update()
+            return
+        if result.get('character_status') == 'no_usable_person':
+            self._set_background_status(t('背景：深度 {mode} · {coverage:.0f}%', mode=name, coverage=coverage) + ' · ' + t('未找到可用人物'))
+            self.motion_timer.setInterval(33)
+            self.canvas.update()
+            return
         self._set_background_status(t('背景：深度 {mode} · {coverage:.0f}%', mode=name, coverage=coverage),
                                     t('目前顯示深度局部動畫；覆蓋率為遮罩比例。') if result.get('in_range', True)
                                     else t('遮罩覆蓋率未達預設範圍，效果可能不明顯或範圍過大。'))
@@ -454,8 +587,14 @@ class KaraokeWindow(QWidget):
         self.canvas.update()
 
     def _depth_ready(self, key, result):
+        from app.animation_choices import image_mode, choose_result
         self._depth_task = None
         self._depth_task_key = None
+        mode = image_mode(self.animation_choices, key[0])
+        if mode != self._depth_task_mode:
+            self._start_depth_current()
+            return
+        result = choose_result(result, mode)
         self._depth_results[key] = result
         refresh = getattr(self.controller, 'refresh_depth_indicator', None)
         if callable(refresh):
@@ -829,7 +968,7 @@ class KaraokeWindow(QWidget):
             self.bottom_effects.show()
 
     def set_song(self, title: str, lyrics: str, images: list[Path], duration_ms: int,
-                 timeline=None, playback_speed=1.0, delay_ms=0):
+                 timeline=None, playback_speed=1.0, delay_ms=0, animation_choices=None):
         previous_path = (self.images[self.image_index] if self.images and
                          0 <= self.image_index < len(self.images) else None)
         previous_frame = self.canvas.capture_background() if self.isVisible() and previous_path else None
@@ -849,6 +988,8 @@ class KaraokeWindow(QWidget):
         self.lyrics_status.setText(t('逐字歌詞') if self.canvas.word_segments is not None else t('LRC 同步歌詞') if timeline is not None else
                                    t('純文字歌詞') if self.canvas.lines else t('無歌詞'))
         self.canvas._lyric_cache.clear()
+        self.animation_choices = dict(animation_choices or {})
+        self._depth_failed.clear()
         self.images = list(dict.fromkeys(images))
         self.image_index = -1
         self._image_order = []
@@ -913,6 +1054,7 @@ class KaraokeWindow(QWidget):
         self.canvas.start_background_transition(
             transition_from if self.canvas.background and not self.canvas.background.isNull() else None)
         self.canvas.depth_mask = None
+        self.canvas.character_pose_points = []
         self.motion_timer.setInterval(100)
         self.canvas.scene = self.image_index
         self._start_depth_current()

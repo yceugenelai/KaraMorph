@@ -14,7 +14,13 @@ Basic playback and live speed/key adjustments do not need either AI group. UI pr
 
 Logs: `.app_data/logs/bootstrap.log`. A checksum mismatch is a failure: files are activated only after their complete SHA256 matches the pinned manifest. Existing verified models are reused. Interrupted model files may resume; an interrupted uv archive restarts. Network-read cancellation can take up to 30 seconds. Keep a writable folder and enough free disk space.
 
-For a manual update, close the application and setup window, back up data, then replace program files while preserving local environment/model/data folders. If an earlier setup failed, open Manage installation and retry. No automatic application update is provided.
+For a manual update, close the application and setup window, back up data, then replace program files while preserving local environment/model/data folders. On the next launch, the updater checks the existing installation and installs only missing or changed pinned packages; it keeps other installed packages and reuses verified models. Previously chosen optional components remain selected. Cancelling preserves that selection, and Settings → Manage installation can prepare components individually. No automatic application download is provided.
+
+Settings → Check installation integrity reports environment sizes, required runtime packages, model file sizes and verification receipts. An unverified model can be checked again in model management; a size alone does not verify its contents.
+
+If a runtime is incomplete, open Settings → Manage installation, select its feature, and start preparation. The installer checks the installed package versions again even if an older ready marker exists, and installs missing or mismatched packages without rebuilding the environment.
+
+If repair still fails, Settings → Remove feature runtime can remove the selected managed vocal-separation or style-conversion environment and its ready marker after confirmation. It keeps models, song data and other environments; an independently configured Python is not removed. Afterwards, use Manage installation to prepare that feature again.
 
 ## Building from source
 

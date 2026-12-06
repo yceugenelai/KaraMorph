@@ -153,6 +153,7 @@ class MvRenderer:
         self.canvas.depth_strength = options['strength'] / 100
         self.canvas.depth_speed = options['speed'] / 100
         self._depth_masks = {}
+        self._character_fallback_masks = {}
         # How the take's clock maps to the song's: a recorded position map when the take has one
         # (it follows live tempo changes), otherwise a constant rate from a known start.
         self.song_rate, self.shift_ms = song_rate, shift_ms
@@ -182,6 +183,15 @@ class MvRenderer:
             self._depth_masks[scene.image] = depth_mask_pixmap(data['mask'])
         mask = self._depth_masks.get(scene.image) if data else None
         self.canvas.depth_mask = mask
+        self.canvas.character_pose_points = data.get('pose_points', []) if data and data.get('method') == 'character_pose' else []
+        self.canvas.character_pose_background = self._pixmap(data.get('pose_background')) if self.canvas.character_pose_points else None
+        self.canvas.character_pose_foreground = self._pixmap(data.get('pose_foreground')) if self.canvas.character_pose_points else None
+        fallback_path = data.get('pose_fallback_mask') if data and self.canvas.character_pose_points else None
+        if fallback_path and fallback_path not in self._character_fallback_masks:
+            if len(self._character_fallback_masks) >= 6:
+                self._character_fallback_masks.pop(next(iter(self._character_fallback_masks)))
+            self._character_fallback_masks[fallback_path] = depth_mask_pixmap(fallback_path)
+        self.canvas.character_pose_fallback_mask = self._character_fallback_masks.get(fallback_path)
         self.canvas.motion_enabled = mask is not None
         self.canvas.motion_ms = max(0, position - scene.start)
         self.canvas.depth_motion_factor = float(data.get('motion_factor', 1.0)) if mask is not None else 1.0

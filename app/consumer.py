@@ -3,6 +3,7 @@
 from app.i18n import t
 from app.i18n import LANGUAGES, configure, language, preset_label, translate_in
 import base64
+import logging
 import shutil
 import sys
 import time
@@ -10,7 +11,7 @@ import uuid
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QBuffer, QByteArray, QEventLoop, QIODevice, QObject, QPoint, QProcess, QRect, QRunnable, QThreadPool, QTimer, Qt, QUrl, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QEventLoop, QIODevice, QObject, QPoint, QProcess, QRect, QSize, QRunnable, QThreadPool, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QIcon, QPainter, QPixmap
 from PySide6.QtMultimedia import QtAudio, QAudioFormat, QAudioOutput, QAudioSink, QMediaDevices, QMediaPlayer
 from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
@@ -73,11 +74,23 @@ class DepthParameterSpinBox(QSpinBox):
 
 class InlineStatusDelegate(QStyledItemDelegate):
     """Draw status symbols after the displayed label while retaining the cover."""
-    def paint(self, painter, option, index):
+    @staticmethod
+    def badges(index):
         badges = list(index.data(STATUS_ICONS_ROLE) or [])
         depth = index.data(DEPTH_STATUS_ROLE) if index.column() == 1 else None
         if depth in ('complete', 'partial'):
             badges.append(('depth_ready', '#168044' if depth == 'complete' else '#b87500'))
+        return badges
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        badges = self.badges(index)
+        if badges:
+            size.setWidth(size.width() + len(badges) * 19 + 4)
+        return size
+
+    def paint(self, painter, option, index):
+        badges = self.badges(index)
         if not badges:
             return super().paint(painter, option, index)
         item = QStyleOptionViewItem(option)
@@ -85,18 +98,26 @@ class InlineStatusDelegate(QStyledItemDelegate):
         widget = item.widget
         style = widget.style() if widget else QApplication.style()
         metrics = QFontMetrics(item.font)
-        text_rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, item, widget)
         size, gap = 15, 4
         reserve = len(badges) * (size + gap) + gap
+        if item.rect.width() <= reserve:
+            return super().paint(painter, option, index)
+        # Paint the full background first, then constrain the style's text and
+        # decoration to the remaining width so Qt cannot draw over the badges.
+        background = QStyleOptionViewItem(item)
+        background.text = ''
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, background, painter, widget)
+        item.rect = item.rect.adjusted(0, 0, -min(reserve, item.rect.width()), 0)
+        text_rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, item, widget)
         item.text = metrics.elidedText(item.text, Qt.TextElideMode.ElideRight,
-                                       max(0, text_rect.width() - reserve))
+                                       max(0, text_rect.width()))
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, item, painter, widget)
-        x = text_rect.left() + metrics.horizontalAdvance(item.text) + gap
+        x = item.rect.right() + gap
         y = item.rect.center().y() - size // 2
         painter.save()
-        painter.setClipRect(item.rect)
+        painter.setClipRect(option.rect)
         for name, color in badges:
-            if x + size > item.rect.right() + 1:
+            if x + size > option.rect.right() + 1:
                 break
             icon(name, color).paint(painter, QRect(x, y, size, size))
             x += size + gap
@@ -136,13 +157,22 @@ class LibraryScan(QRunnable):
 
 def cover_icon(path: str | None) -> QIcon:
     if path and Path(path).is_file():
-        return QIcon(path)
-    pixmap = QPixmap(72, 72)
+        original = QPixmap(path)
+        if not original.isNull():
+            scaled = original.scaled(48, 48, Qt.AspectRatioMode.KeepAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation)
+            canvas = QPixmap(48, 48)
+            canvas.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(canvas)
+            painter.drawPixmap((48 - scaled.width()) // 2, (48 - scaled.height()) // 2, scaled)
+            painter.end()
+            return QIcon(canvas)
+    pixmap = QPixmap(48, 48)
     pixmap.fill(QColor("#314b63"))
     painter = QPainter(pixmap)
     painter.setPen(QColor("#ffffff"))
     font = painter.font()
-    font.setPixelSize(38)
+    font.setPixelSize(26)
     painter.setFont(font)
     painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "♫")
     painter.end()
@@ -214,8 +244,11 @@ class ConsumerWindow(QMainWindow):
         self.depth_batch_task = None
         self.depth_batch_images = []
         self.depth_batch_errors = []
+        self.depth_batch_warnings = []
         self.depth_batch_total = 0
         self.depth_batch_settings = {}
+        self.installation_check = None
+        self.runtime_reset = None
         self._background_cover_cache = {}
         self._depth_cover_candidates = None
         self._queue_depth_states = {}
@@ -345,6 +378,8 @@ class ConsumerWindow(QMainWindow):
         return self.install_process is not None and self.install_process.state() != QProcess.ProcessState.NotRunning
 
     def open_install_manager(self):
+        if self.runtime_reset is not None:
+            return
         if self.installation_active():
             return
         if self.guitar.process:
@@ -360,6 +395,111 @@ class ConsumerWindow(QMainWindow):
         process.finished.connect(self._installation_finished)
         process.errorOccurred.connect(self._installation_error)
         process.start(str(ROOT / 'KaraMorph.exe'), ['--setup', '--no-launch'])
+
+    def clear_optional_runtime(self):
+        if (self.runtime_reset is not None or self.installation_check is not None or self.installation_active()
+                or self.playing_item is not None or self.current_preview_key or self.active_op is not None
+                or self.pending_ops or self.jobs.current or self.jobs.queue
+                or getattr(self.mv, 'job', None) or getattr(self.guitar, 'process', None)
+                or getattr(self.mv, 'preparing_depth', False) or self.activity_tasks
+                or (self.word_lyrics_install_process and self.word_lyrics_install_process.state() != QProcess.ProcessState.NotRunning)
+                or (self.models_dialog is not None and self.models_dialog.worker is not None)):
+            QMessageBox.information(self, t('管理安裝'), t('請先停止播放並等待處理完成。'))
+            return
+        labels = [t('人聲分離'), t('風格轉換')]
+        selected, accepted = QInputDialog.getItem(self, t('清除功能執行環境'), t('選擇要清除的功能'), labels, 1, False)
+        if not accepted:
+            return
+        component = 'styling' if selected == labels[1] else 'separation'
+        from app.runtime_reset import RuntimeReset, runtime_targets
+        try:
+            target, marker = runtime_targets(ROOT, component)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, t('清除功能執行環境'), str(error))
+            return
+        message = t('將永久刪除下列目錄及其中所有檔案：\n{p0}\n以及安裝標記：\n{p1}\n\n模型、歌曲資料和其他功能會保留。請確認沒有放入自訂檔案。刪除後可在管理安裝重新準備。', p0=target, p1=marker)
+        from runtime_config import configured_path
+        key = 'acestep_python' if component == 'styling' else 'roformer_python'
+        configured = configured_path(self.settings, key)
+        if not configured.is_relative_to(target.resolve()):
+            message += '\n\n' + t('目前設定使用其他執行檔，不會被刪除或修改：{p0}', p0=configured)
+        if QMessageBox.question(self, t('清除功能執行環境'), message,
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        task = RuntimeReset(ROOT, component, self)
+        self.runtime_reset = task
+        self.centralWidget().setEnabled(False)
+        self.runtime_reset_dialog = QProgressDialog(t('正在清除執行環境，請等待完成。'), None, 0, 0, self)
+        self.runtime_reset_dialog.setWindowTitle(t('清除功能執行環境'))
+        self.runtime_reset_dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        self.runtime_reset_dialog.setMinimumDuration(0)
+        self.runtime_reset_dialog.show()
+        task.succeeded.connect(lambda: self._runtime_reset_result(None))
+        task.failed.connect(self._runtime_reset_result)
+        task.finished.connect(self._runtime_reset_finished)
+        task.start()
+
+    def _runtime_reset_result(self, error):
+        self.runtime_reset_dialog.close()
+        if error is None:
+            QMessageBox.information(self, t('清除功能執行環境'), t('已清除執行環境，請在管理安裝重新準備。'))
+        else:
+            QMessageBox.warning(self, t('清除功能執行環境'), error)
+
+    def _runtime_reset_finished(self):
+        task = self.runtime_reset
+        self.runtime_reset = None
+        self.centralWidget().setEnabled(True)
+        if task:
+            task.deleteLater()
+
+    def check_installation(self):
+        if self.installation_check is not None:
+            return
+        from app.installation_check import InstallationCheck
+        self.install_check_button.setEnabled(False)
+        self.install_check_button.setText(t('正在檢查安裝…'))
+        task = InstallationCheck(self.settings, self)
+        self.installation_check = task
+        task.result.connect(self._installation_check_result)
+        task.failed.connect(lambda message: QMessageBox.warning(self, t('安裝完整度'), message))
+        task.finished.connect(self._installation_check_finished)
+        task.start()
+
+    def _installation_check_result(self, report):
+        labels = {'ui': t('基本介面'), 'separation': t('人聲分離'), 'styling': t('風格轉換'),
+                  'depth': t('背景深度動畫'), 'character': t('人物背景動畫')}
+        states = {'complete': t('完整'), 'missing': t('未安裝'),
+                  'incomplete': t('缺少或版本不符'), 'error': t('無法檢查')}
+        lines = [t('執行元件')]
+        for name, row in report['runtimes'].items():
+            lines.append(f"{labels[name]}：{states[row['status']]} · {row['bytes']/2**30:.2f} GiB")
+            if row['detail']:
+                lines.extend('  ' + line for line in row['detail'].splitlines()[:10])
+        lines.append('\n' + t('模型（已校驗／總數）'))
+        for name, row in report['models'].items():
+            lines.append(f"{labels[name]}：{row['verified']}/{row['files']} · {row['present_bytes']/2**30:.2f}/{row['expected_bytes']/2**30:.2f} GiB")
+            for field, label in (('missing', t('缺少')), ('wrong_size', t('大小不符')), ('unverified', t('尚未校驗'))):
+                for path in row[field]:
+                    lines.append(f'  {label}: {path}')
+            if not row['source_ready']:
+                lines.append('  ' + t('來源程式尚未準備'))
+        lines.append('\n' + t('插件（依安裝標記判斷）'))
+        for name, row in report['plugins'].items():
+            label = t('吉他彈唱插件') if name == 'guitar' else t('逐字歌詞插件')
+            lines.append(f"{label}：{states[row['status']]} · {row['bytes']/2**30:.2f} GiB")
+        lines.append('\n' + t('程式磁碟可用空間：{p0:.1f} GiB', p0=report['free_bytes']/2**30))
+        lines.append(t('模型狀態根據已驗證的紀錄與檔案大小；如需重新計算雜湊，請在模型管理中選擇重新校驗。'))
+        QMessageBox.information(self, t('安裝完整度'), '\n'.join(lines))
+
+    def _installation_check_finished(self):
+        task = self.installation_check
+        self.installation_check = None
+        self.install_check_button.setEnabled(True)
+        self.install_check_button.setText(t('檢查安裝完整度'))
+        if task:
+            task.deleteLater()
 
     def _installation_error(self, error):
         if error == QProcess.ProcessError.FailedToStart:
@@ -396,11 +536,11 @@ class ConsumerWindow(QMainWindow):
         button.clicked.connect(callback)
         return button
 
-    def _icon_button(self, name, description, callback):
+    def _icon_button(self, name, description, callback, height=34):
         button = self._button('', callback)
         button.setIcon(icon(name, '#176da9'))
         button.setIconSize(QPixmap(20, 20).size())
-        button.setFixedSize(36, 34)
+        button.setFixedSize(36, height)
         button.setToolTip(description)
         button.setAccessibleName(description)
         return button
@@ -505,7 +645,7 @@ class ConsumerWindow(QMainWindow):
         for column in (4, 5, 6):
             self.tree.header().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         self.tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self.tree.setIconSize(QPixmap(54, 54).size())
+        self.tree.setIconSize(QSize(48, 48))
         self.tree.itemSelectionChanged.connect(self._update_selection)
         self.tree.itemChanged.connect(lambda *_: self._update_selection())
         self.tree.setExpandsOnDoubleClick(False)
@@ -714,6 +854,10 @@ class ConsumerWindow(QMainWindow):
         self.background_depth_motion.setChecked(bool(self.settings.get('background_depth_motion', True)))
         self.background_depth_motion.setToolTip(t('使用本機深度模型產生局部動畫；模型不可用時使用原本的背景動作。'))
         animation_form.addRow(self.background_depth_motion)
+        self.background_character_motion = QCheckBox(t('優先使用人物遮罩與骨架動畫（實驗）'))
+        self.background_character_motion.setChecked(bool(self.settings.get('background_character_motion', True)))
+        self.background_character_motion.setToolTip(t('需在模型與元件管理準備人物背景動畫模型；未準備或無有效人物時使用深度動畫。'))
+        animation_form.addRow(self.background_character_motion)
         from app.depth_settings import depth_settings
         options = depth_settings(self.settings)
         self.depth_fields = {}
@@ -748,6 +892,8 @@ class ConsumerWindow(QMainWindow):
         self.runtime_path_status = QLabel(t('執行元件與模型由模型管理頁檢查。'))
         self.runtime_path_status.setWordWrap(True)
         layout.addWidget(self._button(t('模型與元件管理'), self.open_models))
+        self.install_check_button = self._button(t('檢查安裝完整度'), self.check_installation)
+        layout.addWidget(self.install_check_button)
         plugin_group = QGroupBox(t('插件管理'))
         plugin_layout = QVBoxLayout(plugin_group)
         plugin_layout.addWidget(self.guitar_enabled)
@@ -786,6 +932,7 @@ class ConsumerWindow(QMainWindow):
         layout.addWidget(plugin_group)
         if (ROOT / 'bootstrap-launcher.json').is_file():
             layout.addWidget(self._button(t('管理安裝'), self.open_install_manager))
+            layout.addWidget(self._button(t('清除功能執行環境'), self.clear_optional_runtime))
         layout.addWidget(self.runtime_path_status)
         self.audio_device = QComboBox()
         self.audio_device.addItem(t('系統預設輸出'), None)
@@ -1149,6 +1296,7 @@ class ConsumerWindow(QMainWindow):
         self.centralWidget().setTabVisible(self.centralWidget().indexOf(self.guitar),self.guitar_enabled.isChecked())
         self.settings.update({'depth_' + key: field.value() for key, field in self.depth_fields.items()})
         self.settings['depth_solid'] = self.depth_solid.isChecked()
+        self.settings['background_character_motion'] = self.background_character_motion.isChecked()
         self.settings['image_receiver_percent'] = self.image_receiver_percent.value()
         self.settings['ui_language'] = self.ui_language.currentData()
         self._apply_output_device()
@@ -1208,13 +1356,40 @@ class ConsumerWindow(QMainWindow):
             return
         self.songs = merge_library(Path(source_path), songs)
         self.song_map = {song["id"]: song for song in self.songs}
+        from app.song_folders import external_reference_ids, migrate_song, register_songs
+        register_songs(self.workspace, self.songs)
+        busy = (self.playing_item is not None or self.active_op is not None or bool(self.pending_ops)
+                or bool(self.jobs.current) or bool(self.jobs.queue) or bool(self.current_preview_key)
+                or bool(getattr(self.mv, 'job', None)) or bool(getattr(self.guitar, 'process', None)))
+        migration_errors = []
+        root = self.workspace / 'songs'
+        migration_songs = [song for song in self.songs
+                           if (root / song['id']).is_dir()
+                           or (root / ('.karamorph-migrate-' + song['id'] + '.json')).is_file()]
+        if not busy and migration_songs:
+            try:
+                external_refs = external_reference_ids(self.workspace)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                migration_errors.append(str(error))
+            else:
+                for song in migration_songs:
+                    try:
+                        migrate_song(self.workspace, song['id'], song.get('title', ''), external_refs)
+                    except (OSError, ValueError, KeyError, TypeError) as error:
+                        migration_errors.append(f"{song['title']}: {error}")
         self.info.setText(t('找到 {p0} 首歌曲 · 勾選歌曲後可批次處理', p0=len(songs)))
+        if migration_errors:
+            self.info.setText(self.info.text() + ' · ' + t('部分歌曲資料夾未改名'))
+            self.info.setToolTip('\n'.join(migration_errors))
+        else:
+            self.info.setToolTip('')
         self.refresh_tree()
         self.refresh_queue_labels()
 
     def refresh_tree(self):
         from app.model_store import ModelStore
         from app.depth_cache import has_index
+        from app.animation_choices import image_settings_for
         depth_cache = ROOT / '.app_data/cache/depth-motion'
         check_depth = (depth_cache / 'index').is_dir() and ModelStore(self.settings).ready('depth')
         self._depth_cover_candidates = {}
@@ -1225,7 +1400,8 @@ class ConsumerWindow(QMainWindow):
                 for path in covers.iterdir():
                     parts = path.name.rsplit('_', 2)
                     if (len(parts) == 3 and parts[2] == 'background.png' and
-                            has_index(depth_cache, path, self.settings)):
+                            (has_index(depth_cache, path, self.settings) or
+                             has_index(depth_cache, path, image_settings_for(self.settings, 'depth')))):
                         self._depth_cover_candidates.setdefault(parts[0], []).append(path)
             except OSError:
                 pass
@@ -1238,76 +1414,92 @@ class ConsumerWindow(QMainWindow):
         self.preview_checks = {}
         self.preview_buttons = {}
         for song in self.songs:
-            song_id = song["id"]
-            catalog = load_catalog(self.workspace, song_id)
-            state = self.job_state.get(song_id)
-            summary = state or (t('✓ 有伴奏') if catalog.get("separation") else t('○ 尚未分離'))
-            variant_badges, variant_details = self._variant_indicators(catalog)
-            status_details = ([t('有伴奏')] if catalog.get('separation') else []) + variant_details
-            if state: status_details.append(state)
-            if not song.get('available', True): status_details.append(t('⚠ 來源檔案無法使用'))
-            display_name = song["title"] + (f"  —  {song['artist']}" if song.get("artist") else "")
-            lyrics_label, _ = lyric_status(self.workspace, song_id)
-            word_selected = lyrics_label == f"{t('逐字歌詞')} · {t('同步')}"
-            word_exists = (assets_dir(self.workspace, song_id)/'word_lyrics.json').is_file()
-            if word_selected:
-                lyrics_label = t('同步')
-            root = QTreeWidgetItem(self.tree, [display_name, summary, lyrics_label, "", "", ""])
-            root.setData(1, STATUS_ICONS_ROLE, variant_badges)
-            root.setData(1, STATUS_DETAILS_ROLE, status_details)
-            root.setToolTip(1, status_tooltip(status_details))
-            if word_exists:
-                root.setData(2, STATUS_ICONS_ROLE, [('word_lyrics', '#176da9' if word_selected else '#8090a0')])
-            if check_depth:
-                self._set_depth_indicator(root, song_id)
-                self._queue_depth_states[song_id] = root.data(1, DEPTH_STATUS_ROLE)
-            _, lyric_details = self._lyric_indicators(song_id)
-            root.setToolTip(2, status_tooltip(lyric_details))
-            root.setIcon(0, cover_icon(self.song_thumbnail(song)))
-            root.setToolTip(0, " · ".join(x for x in (song.get("artist"), song.get("album"), song["path"]) if x))
-            root.setData(0, Qt.ItemDataRole.UserRole, song_id)
-            root.setFlags(root.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            root.setCheckState(0, Qt.CheckState.Checked if song_id in checked else Qt.CheckState.Unchecked)
-            if has_lrclib(self.workspace, song_id):
-                root.setText(2, lyrics_label + " · 🌐")
-            self.tree.setItemWidget(root, 5, self._icon_button('style', t('製作版本'), lambda _, sid=song_id: self.open_version_dialog([sid])))
-            self.tree.setItemWidget(root, 6, self._icon_button('assets', t('素材'), lambda _, sid=song_id: self.edit_song_assets(sid)))
-            if state:
-                root.setForeground(1, QColor("#176da9" if "⚠" not in state else "#b54c25"))
-                font = root.font(1)
-                font.setBold(True)
-                root.setFont(1, font)
-            if not song.get("available", True):
-                root.setText(1, t('⚠ 來源檔案無法使用'))
-            else:
-                self.tree.setItemWidget(root, 3, self._preview_widget(song_id, "original", False))
-            add_row = self._compact_button(t('加入歌'), lambda _, sid=song_id: self.add_song_to_queue(sid), 120)
-            add_button = add_row.findChild(QPushButton)
-            has_backing = self.version_path(song_id, 'instrumental') is not None
-            add_button.setEnabled(has_backing)
-            add_button.setToolTip(t('加入純伴奏到歌單') if has_backing else t('請先分離人聲並準備伴奏'))
-            self.tree.setItemWidget(root, 4, add_row)
-            self._add_version(root, song, "original", t('原曲'), Path(song["path"]))
-            separation = catalog.get("separation")
-            if separation:
-                self._add_version(root, song, "instrumental", t('純伴奏'), Path(separation["manifest"]["stems"]["instrumental"]))
-            variants_by_id = {item["id"]: item for item in catalog.get("variants", [])}
-            for variant in catalog.get("variants", []):
-                self._add_version(root, song, variant["id"], version_label(variant, variants_by_id), Path(variant["audio_path"]))
-            recordings = load_recordings(self.workspace, song_id, self.profiles.active)
-            if recordings:
-                group = QTreeWidgetItem(root, [t('錄音 ({p0})', p0=len(recordings)), "", "—", "", "", ""])
-                group.setData(0, Qt.ItemDataRole.UserRole, ("recordings", song_id))
-                labels = {"original": t('原曲'), "instrumental": t('純伴奏')}
-                labels.update({variant["id"]: version_label(variant, variants_by_id)
-                               for variant in catalog.get("variants", [])})
-                for index, recording in enumerate(recordings, 1):
-                    version = labels.get(recording.get("variant_id"), t('原版本已遺失'))
-                    take = QTreeWidgetItem(group, [t('錄音 {p0} · {p1}', p0=index, p1=recording.get('started_at', '')[:16]),
-                                                   version, "—", "", "", ""])
-                    take.setData(0, Qt.ItemDataRole.UserRole, ("recording", song_id, recording["session_id"]))
-                    self.tree.setItemWidget(take, 3, self._button(t('試聽'), lambda _, sid=song_id, rid=recording["session_id"]: self.preview_recording(sid, rid)))
-            root.setExpanded(song_id in self.expanded_song_ids)
+            previous_count = self.tree.topLevelItemCount()
+            try:
+                song_id = song["id"]
+                catalog = load_catalog(self.workspace, song_id)
+                state = self.job_state.get(song_id)
+                summary = state or (t('✓ 有伴奏') if catalog.get("separation") else t('○ 尚未分離'))
+                variant_badges, variant_details = self._variant_indicators(catalog)
+                status_details = ([t('有伴奏')] if catalog.get('separation') else []) + variant_details
+                if state: status_details.append(state)
+                if not song.get('available', True): status_details.append(t('⚠ 來源檔案無法使用'))
+                display_name = song["title"] + (f"  —  {song['artist']}" if song.get("artist") else "")
+                lyrics_label, _ = lyric_status(self.workspace, song_id)
+                word_selected = lyrics_label == f"{t('逐字歌詞')} · {t('同步')}"
+                word_exists = (assets_dir(self.workspace, song_id)/'word_lyrics.json').is_file()
+                if word_selected:
+                    lyrics_label = t('同步')
+                root = QTreeWidgetItem(self.tree, [display_name, summary, lyrics_label, "", "", ""])
+                root.setSizeHint(0, QSize(48, 56))
+                root.setSizeHint(6, QSize(48, 56))
+                root.setData(1, STATUS_ICONS_ROLE, variant_badges)
+                root.setData(1, STATUS_DETAILS_ROLE, status_details)
+                root.setToolTip(1, status_tooltip(status_details))
+                lyric_badges = []
+                if word_exists:
+                    lyric_badges.append(('word_lyrics', '#176da9' if word_selected else '#8090a0'))
+                if has_lrclib(self.workspace, song_id):
+                    lyric_badges.append(('cloud', '#176da9'))
+                root.setData(2, STATUS_ICONS_ROLE, lyric_badges)
+                if check_depth:
+                    self._set_depth_indicator(root, song_id)
+                    self._queue_depth_states[song_id] = root.data(1, DEPTH_STATUS_ROLE)
+                _, lyric_details = self._lyric_indicators(song_id)
+                root.setToolTip(2, status_tooltip(lyric_details))
+                root.setIcon(0, cover_icon(self.song_thumbnail(song)))
+                root.setToolTip(0, " · ".join(x for x in (song.get("artist"), song.get("album"), song["path"]) if x))
+                root.setData(0, Qt.ItemDataRole.UserRole, song_id)
+                root.setFlags(root.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                root.setCheckState(0, Qt.CheckState.Checked if song_id in checked else Qt.CheckState.Unchecked)
+                self.tree.setItemWidget(root, 5, self._centered_icon_button('style', t('製作版本'), lambda _, sid=song_id: self.open_version_dialog([sid])))
+                self.tree.setItemWidget(root, 6, self._centered_icon_button('assets', t('素材'), lambda _, sid=song_id: self.edit_song_assets(sid)))
+                if state:
+                    root.setForeground(1, QColor("#176da9" if "⚠" not in state else "#b54c25"))
+                    font = root.font(1)
+                    font.setBold(True)
+                    root.setFont(1, font)
+                if not song.get("available", True):
+                    root.setText(1, t('⚠ 來源檔案無法使用'))
+                else:
+                    self.tree.setItemWidget(root, 3, self._preview_widget(song_id, "original", False))
+                add_row = self._compact_button(t('加入歌'), lambda _, sid=song_id: self.add_song_to_queue(sid), 120)
+                add_button = add_row.findChild(QPushButton)
+                has_backing = self.version_path(song_id, 'instrumental') is not None
+                add_button.setEnabled(has_backing)
+                add_button.setToolTip(t('加入純伴奏到歌單') if has_backing else t('請先分離人聲並準備伴奏'))
+                self.tree.setItemWidget(root, 4, add_row)
+                self._add_version(root, song, "original", t('原曲'), Path(song["path"]))
+                separation = catalog.get("separation")
+                if separation:
+                    self._add_version(root, song, "instrumental", t('純伴奏'), Path(separation["manifest"]["stems"]["instrumental"]))
+                variants_by_id = {item["id"]: item for item in catalog.get("variants", [])}
+                for variant in catalog.get("variants", []):
+                    self._add_version(root, song, variant["id"], version_label(variant, variants_by_id), Path(variant["audio_path"]))
+                recordings = load_recordings(self.workspace, song_id, self.profiles.active)
+                if recordings:
+                    group = QTreeWidgetItem(root, [t('錄音 ({p0})', p0=len(recordings)), "", "—", "", "", ""])
+                    group.setData(0, Qt.ItemDataRole.UserRole, ("recordings", song_id))
+                    labels = {"original": t('原曲'), "instrumental": t('純伴奏')}
+                    labels.update({variant["id"]: version_label(variant, variants_by_id)
+                                   for variant in catalog.get("variants", [])})
+                    for index, recording in enumerate(recordings, 1):
+                        version = labels.get(recording.get("variant_id"), t('原版本已遺失'))
+                        take = QTreeWidgetItem(group, [t('錄音 {p0} · {p1}', p0=index, p1=recording.get('started_at', '')[:16]),
+                                                       version, "—", "", "", ""])
+                        take.setData(0, Qt.ItemDataRole.UserRole, ("recording", song_id, recording["session_id"]))
+                        self.tree.setItemWidget(take, 3, self._button(t('試聽'), lambda _, sid=song_id, rid=recording["session_id"]: self.preview_recording(sid, rid)))
+                root.setExpanded(song_id in self.expanded_song_ids)
+            except Exception as error:
+                logging.exception("Could not display song %s", song.get('id'))
+                while self.tree.topLevelItemCount() > previous_count:
+                    self.tree.takeTopLevelItem(previous_count)
+                row = QTreeWidgetItem(self.tree, [song.get('title', ''), t('歌曲資料讀取失敗')])
+                row.setData(0, Qt.ItemDataRole.UserRole, song.get('id'))
+                row.setToolTip(1, str(error))
+                row.setSizeHint(0, QSize(48, 56))
+                row.setSizeHint(6, QSize(48, 56))
+                row.setDisabled(True)
         self.tree.blockSignals(False)
         self._restore_tree_view(view)
         self._update_selection()
@@ -1321,6 +1513,8 @@ class ConsumerWindow(QMainWindow):
         base_details = item.data(1, STATUS_DETAILS_ROLE) or []
         item.setToolTip(1, status_tooltip(base_details))
         try:
+            from app.animation_choices import load_choices, image_mode, image_settings_for
+            choices = load_choices(self.workspace, song_id)
             mode = self.settings.get('background_mode', 'combined')
             candidates = ([] if mode == 'shared_only' else list(image_files(song_images_dir(self.workspace, song_id))))
             if mode != 'song_first':
@@ -1332,10 +1526,10 @@ class ConsumerWindow(QMainWindow):
                 elif covers.is_dir():
                     candidates += [p for p in covers.iterdir() if p.name.startswith(f'{song_id}_')
                                    and p.name.endswith('_background.png')]
-            if not any(has_index(cache, image, self.settings) for image in candidates):
+            if not any(has_index(cache, image, image_settings_for(self.settings, image_mode(choices, image))) for image in candidates):
                 return
             images = self._background_images(song_id, initialize_shared=False)
-            prepared = sum(lookup(cache, image, model, self.settings) is not None for image in images)
+            prepared = sum(lookup(cache, image, model, image_settings_for(self.settings, image_mode(choices, image))) is not None for image in images)
             if prepared:
                 item.setData(1, DEPTH_STATUS_ROLE, 'complete' if prepared == len(images) else 'partial')
                 item.setToolTip(1, status_tooltip(list(base_details) + [t('深度背景已處理 {p0}／{p1} 張圖片', p0=prepared, p1=len(images))]))
@@ -1365,6 +1559,14 @@ class ConsumerWindow(QMainWindow):
         button.setFixedHeight(32)
         layout.addWidget(button)
         layout.addStretch()
+        return row
+
+    def _centered_icon_button(self, name, description, callback):
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._icon_button(name, description, callback, height=32), 0,
+                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
         return row
 
     def _tree_items(self):
@@ -1417,6 +1619,8 @@ class ConsumerWindow(QMainWindow):
     def _add_version(self, parent, song, variant_id, label, path):
         available = path.is_file() and (variant_id != "original" or song.get("available", True))
         item = QTreeWidgetItem(parent, [label, t('✓ 可播放') if available else t('⚠ 檔案遺失'), parent.text(2), "", "", ""])
+        item.setSizeHint(0, QSize(48, 56))
+        item.setSizeHint(6, QSize(48, 56))
         item.setToolTip(2, parent.toolTip(2))
         item.setData(2, STATUS_ICONS_ROLE, parent.data(2, STATUS_ICONS_ROLE))
         item.setIcon(0, cover_icon(self.song_thumbnail(song)))
@@ -1510,6 +1714,8 @@ class ConsumerWindow(QMainWindow):
             assets.triggered.connect(lambda: self.edit_song_assets(song_id))
             prepare = menu.addAction(t('預處理背景動畫'))
             prepare.triggered.connect(lambda: self.prepare_depth_motion([song_id]))
+            cleanup = menu.addAction(t('清理未引用的工作檔…'))
+            cleanup.triggered.connect(lambda: self.cleanup_song_jobs(song_id))
             add = menu.addAction(t('加入歌'))
             add.setEnabled(self.version_path(song_id, 'instrumental') is not None)
             add.triggered.connect(lambda: self.add_song_to_queue(song_id))
@@ -1541,6 +1747,50 @@ class ConsumerWindow(QMainWindow):
                 remove = menu.addAction(t('刪除這個版本…'))
                 remove.triggered.connect(lambda: self.delete_version(song_id, variant_id))
         menu.exec(self.tree.viewport().mapToGlobal(point))
+
+    def cleanup_song_jobs(self, song_id):
+        if (self._song_is_processing(song_id) or self.playing_item is not None or self.current_preview_key
+                or getattr(self.mv, 'job', None) or getattr(self.mv, 'preparing_depth', False)
+                or getattr(self.guitar, 'process', None)):
+            QMessageBox.information(self, t('清理工作檔'), t('請先停止播放並等待處理完成。'))
+            return
+        from app.generated_cleanup import find_unused_jobs, remove_unused_jobs
+        try:
+            candidates = find_unused_jobs(self.workspace, song_id)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            QMessageBox.warning(self, t('清理工作檔'), str(error))
+            return
+        if not candidates:
+            QMessageBox.information(self, t('清理工作檔'), t('沒有找到未引用的工作目錄。'))
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle(t('清理工作檔'))
+        dialog.resize(720, 420)
+        layout = QVBoxLayout(dialog)
+        summary = QLabel(t('找到 {p0} 個未被目前版本引用的工作目錄，共 {p1:.2f} GiB。請檢查清單後再刪除。',
+                           p0=len(candidates), p1=sum(row['bytes'] for row in candidates)/2**30))
+        summary.setWordWrap(True)
+        layout.addWidget(summary)
+        warning = QLabel(t('刪除後無法復原；若曾手動放入檔案，請先檢查清單中的目錄。'))
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+        details = QPlainTextEdit()
+        details.setReadOnly(True)
+        details.setPlainText('\n'.join(f"{row['path']}  ({row['bytes']/2**20:.1f} MiB)" for row in candidates))
+        layout.addWidget(details)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(t('刪除列出的工作檔'))
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            removed = remove_unused_jobs(self.workspace, song_id, [row['path'] for row in candidates])
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            QMessageBox.warning(self, t('清理工作檔'), str(error))
+            return
+        QMessageBox.information(self, t('清理工作檔'), t('已刪除 {p0} 個工作目錄。', p0=len(removed)))
 
     def edit_song_assets(self, song_id):
         from app.lyrics_dialog import LyricsDialog
@@ -1630,7 +1880,8 @@ class ConsumerWindow(QMainWindow):
             return
         songs_root = (self.workspace.resolve() / "songs").resolve()
         target = song_dir(self.workspace, song_id).resolve()
-        if target.parent != songs_root or target.name != song_id or song_id not in self.song_map:
+        if (target.parent != songs_root or not (target.name == song_id or target.name.startswith(song_id + '_'))
+                or song_id not in self.song_map):
             QMessageBox.warning(self, t('無法刪除'), t('處理資料夾位置不正確'))
             return
         self._release_audio_files()
@@ -1966,9 +2217,11 @@ class ConsumerWindow(QMainWindow):
             self.info.setText(reason)
             QMessageBox.warning(self.karaoke_window, t('歌詞無法同步'), reason)
         images = self._background_images(song_id)
+        from app.animation_choices import load_choices
         self.karaoke_window.set_song(self.queue_display_label(item), lyrics, images, self.player.duration(),
             timeline=timeline, playback_speed=playback_speed,
-            delay_ms=state.get('offsets', {}).get(variant_id, 0))
+            delay_ms=state.get('offsets', {}).get(variant_id, 0),
+            animation_choices=load_choices(self.workspace, song_id))
         key = (song_id, variant_id)
         self.current_activity_key = key
         for pending, task in list(self.activity_tasks.items()):
@@ -2022,6 +2275,14 @@ class ConsumerWindow(QMainWindow):
             self.info.setToolTip(message)
 
     def closeEvent(self, event):
+        if self.runtime_reset is not None:
+            QMessageBox.information(self, t('管理安裝'), t('正在清除執行環境，請等待完成。'))
+            event.ignore()
+            return
+        if self.installation_check is not None:
+            QMessageBox.information(self, t('安裝完整度'), t('正在檢查安裝，請等待完成。'))
+            event.ignore()
+            return
         if self.word_lyrics_install_process and self.word_lyrics_install_process.state() != QProcess.ProcessState.NotRunning:
             QMessageBox.information(self, t('管理安裝'), t('逐字歌詞插件安裝中，請等待完成。'))
             event.ignore()
@@ -2650,8 +2911,11 @@ class ConsumerWindow(QMainWindow):
             self._finish_operation(False, str(error), show_error=False)
             return
         self.depth_batch_errors = []
+        self.depth_batch_warnings = []
         self.depth_batch_total = len(self.depth_batch_images)
         self.depth_batch_settings = dict(self.settings)
+        from app.animation_choices import load_choices
+        self.depth_batch_choices = load_choices(self.workspace, song_id)
         if not self.depth_batch_images:
             self._finish_operation(True, t('沒有背景圖片，已跳過'), outcome='skipped')
             return
@@ -2668,6 +2932,8 @@ class ConsumerWindow(QMainWindow):
             detail = t('背景圖片完成 {p0}／{p1}，失敗 {p2}', p0=done, p1=self.depth_batch_total, p2=errors)
             if errors:
                 detail += '\n' + '\n'.join(self.depth_batch_errors)
+            if self.depth_batch_warnings:
+                detail += '\n' + t('部分圖片使用深度回退：') + '\n' + '\n'.join(self.depth_batch_warnings)
             self._finish_operation(not errors, detail, show_error=False)
             return
         image = self.depth_batch_images.pop(0)
@@ -2675,14 +2941,16 @@ class ConsumerWindow(QMainWindow):
         self.work_stage = t('預處理背景圖片 {p0}／{p1}', p0=index, p1=self.depth_batch_total)
         self.work_candidate = image.name
         self._update_work_summary()
+        from app.animation_choices import image_mode, image_settings_for
+        settings = image_settings_for(self.depth_batch_settings, image_mode(self.depth_batch_choices, image))
         task = DepthMotionTask(image, self.runtime('acestep_python'),
-                               ROOT / 'models/depth/Depth-Anything-V2-Small-hf', self, settings=self.depth_batch_settings)
+                               ROOT / 'models/depth/Depth-Anything-V2-Small-hf', self, settings=settings)
         self.depth_batch_task = task
-        task.ready.connect(lambda _path, _result: self._depth_preprocess_finished())
+        task.ready.connect(lambda path, result: self._depth_preprocess_finished(Path(path), result=result))
         task.failed.connect(lambda error, image=image: self._depth_preprocess_finished(image, error))
         task.start()
 
-    def _depth_preprocess_finished(self, image=None, error=None):
+    def _depth_preprocess_finished(self, image=None, error=None, result=None):
         if self._closing or not self.active_op or self.active_op['mode'] != 'depth':
             return
         self.depth_batch_task = None
@@ -2690,6 +2958,17 @@ class ConsumerWindow(QMainWindow):
             self.depth_batch_errors.append(f'{image.name}: {error}')
         elif self.karaoke_window is not None:
             self.karaoke_window._depth_failed.clear()
+            # A new model or command-line preprocessing can replace an existing
+            # cache entry without changing the source image's mtime.
+            if image is not None:
+                key = str(Path(image).resolve())
+                self.karaoke_window._depth_results = {
+                    k: v for k, v in self.karaoke_window._depth_results.items() if k[0] != key}
+        if result and image is not None:
+            if result.get('character_error'):
+                self.depth_batch_warnings.append(f"{image.name}: {result['character_error']}")
+            elif result.get('character_status') == 'models_missing':
+                self.depth_batch_warnings.append(f"{image.name}: " + t('人物背景動畫模型尚未準備'))
         QTimer.singleShot(0, self._next_depth_preprocess)
 
     def _lyrics_status(self, detail):

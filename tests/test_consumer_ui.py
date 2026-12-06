@@ -51,16 +51,108 @@ class Reply(QObject):
 
 
 class ConsumerUiTests(unittest.TestCase):
+    def test_animation_preview_persists_choice_and_switches_rendering(self):
+        from PySide6.QtGui import QPixmap
+        from app.animation_assets_widget import AnimationAssetsWidget
+        from app.animation_choices import load_choices, image_mode
+        self.populate(1)
+        image = self.root / 'background.png'
+        pixmap = QPixmap(40, 30)
+        pixmap.fill(Qt.GlobalColor.white)
+        self.assertTrue(pixmap.save(str(image)))
+        result = {'mask': str(image), 'method': 'character_pose',
+                  'pose_points': [[.5, .25, 1, 0]], 'pose_background': str(image),
+                  'pose_foreground': str(image)}
+        with patch.object(self.window, '_background_images', return_value=[image]), \
+             patch('app.animation_assets_widget.lookup', return_value=result):
+            widget = AnimationAssetsWidget(self.window, 's0')
+            widget.show()
+            self.app.processEvents()
+            self.assertTrue(widget.canvas.character_pose_points)
+            widget.mode.setCurrentIndex(widget.mode.findData('mask'))
+            self.app.processEvents()
+            self.assertEqual(widget.canvas.character_pose_points, [])
+            self.assertEqual(image_mode(load_choices(self.window.workspace, 's0'), image), 'mask')
+            widget.mask.setChecked(True)
+            widget.points.setChecked(True)
+            self.app.processEvents()
+            self.assertTrue(widget.canvas.show_mask)
+            self.assertTrue(widget.canvas.show_points)
+            widget.dispose()
+            widget.close()
+
+    def test_remove_runtime_requires_confirmation_and_preserves_models(self):
+        runtime = self.root / '.runtime/styling'
+        runtime.mkdir(parents=True)
+        (runtime / 'python.exe').write_bytes(b'python')
+        marker = self.root / '.app_data/bootstrap-styling.ready'
+        marker.parent.mkdir()
+        marker.write_text('ready')
+        model = self.root / 'models/acestep/model.bin'
+        model.parent.mkdir(parents=True)
+        model.write_bytes(b'model')
+        with patch('app.consumer.ROOT', self.root), \
+             patch('app.consumer.QInputDialog.getItem', return_value=('風格轉換', True)), \
+             patch('app.consumer.QMessageBox.question', return_value=QMessageBox.StandardButton.No):
+            self.window.clear_optional_runtime()
+        self.assertTrue(runtime.exists())
+        self.assertTrue(marker.exists())
+        with patch('app.consumer.ROOT', self.root), \
+             patch('app.consumer.QInputDialog.getItem', return_value=('風格轉換', True)), \
+             patch('app.consumer.QMessageBox.question', return_value=QMessageBox.StandardButton.Yes):
+            self.window.clear_optional_runtime()
+            deadline = time.monotonic() + 10
+            while self.window.runtime_reset is not None and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(.01)
+        self.assertIsNone(self.window.runtime_reset)
+        self.assertFalse(runtime.exists())
+        self.assertFalse(marker.exists())
+        self.assertEqual(model.read_bytes(), b'model')
+
+    def test_bad_song_data_does_not_hide_following_songs(self):
+        self.populate(3)
+        catalog = self.window.workspace / 'songs' / 's1' / 'catalog.json'
+        catalog.parent.mkdir(parents=True, exist_ok=True)
+        catalog.write_text('{broken', encoding='utf-8')
+        with self.assertLogs(level='ERROR'):
+            self.window.refresh_tree()
+        self.assertEqual(self.window.tree.topLevelItemCount(), 3)
+        bad = self.window.tree.topLevelItem(1)
+        self.assertTrue(bad.isDisabled())
+        self.assertTrue(bad.toolTip(1))
+        self.assertEqual(self.window.tree.topLevelItem(2).text(0), 'Song 2  —  Singer')
+        self.assertFalse(self.window.tree.signalsBlocked())
+
+    def test_song_covers_have_fixed_dimensions_and_row_height(self):
+        from PySide6.QtGui import QPixmap
+        from app.consumer import cover_icon
+        image = QPixmap(400, 100)
+        image.fill(Qt.GlobalColor.red)
+        path = self.root / 'large.png'
+        self.assertTrue(image.save(str(path)))
+        self.assertEqual(cover_icon(str(path)).availableSizes()[0].width(), 48)
+        self.populate(3)
+        for i in range(3):
+            self.assertGreaterEqual(self.window.tree.visualItemRect(self.window.tree.topLevelItem(i)).height(), 56)
+
     def test_add_song_uses_instrumental_and_requires_available_backing(self):
         self.populate(1)
         root = self.window.tree.topLevelItem(0)
-        assets_button = self.window.tree.itemWidget(root, 6)
+        assets_button = self.window.tree.itemWidget(root, 6).findChild(QPushButton)
+        style_button = self.window.tree.itemWidget(root, 5).findChild(QPushButton)
         self.assertEqual(assets_button.text(), '')
         self.assertEqual(assets_button.accessibleName(), '素材')
         with patch.object(self.window, 'edit_song_assets') as edit:
             assets_button.click()
             edit.assert_called_once_with('s0')
         button = self.window.tree.itemWidget(root, 4).findChild(QPushButton)
+        self.assertEqual(assets_button.height(), button.height())
+        self.assertEqual(style_button.height(), button.height())
+        self.assertEqual(assets_button.mapTo(self.window.tree.viewport(), QPoint(0, 0)).y(),
+                         button.mapTo(self.window.tree.viewport(), QPoint(0, 0)).y())
+        self.assertEqual(style_button.mapTo(self.window.tree.viewport(), QPoint(0, 0)).y(),
+                         button.mapTo(self.window.tree.viewport(), QPoint(0, 0)).y())
         self.assertEqual(button.text(), '加入歌')
         self.assertFalse(button.isEnabled())
         self.assertIn('分離人聲', button.toolTip())
@@ -160,7 +252,7 @@ class ConsumerUiTests(unittest.TestCase):
         self.assertIn('style', [badge[0] for badge in tree_row.data(1, STATUS_ICONS_ROLE)])
         self.assertIn('風格版本：1', tree_row.toolTip(1))
         self.assertTrue(all(line.startswith('• ') for line in tree_row.toolTip(2).splitlines()))
-        style_button = self.window.tree.itemWidget(tree_row, 5)
+        style_button = self.window.tree.itemWidget(tree_row, 5).findChild(QPushButton)
         self.assertEqual(style_button.text(), '')
         with patch.object(self.window, 'open_version_dialog') as open_dialog:
             style_button.click()
@@ -382,10 +474,10 @@ class ConsumerUiTests(unittest.TestCase):
             self.assertEqual(button.minimumWidth(), width)
             self.assertGreaterEqual(button.maximumWidth(), button.minimumSizeHint().width())
             self.assertEqual(button.height(), 32)
-        button = self.window.tree.itemWidget(root, 5)
+        button = self.window.tree.itemWidget(root, 5).findChild(QPushButton)
         self.assertEqual(button.size().width(), 36)
         self.assertFalse(button.icon().isNull())
-        assets_button = self.window.tree.itemWidget(root, 6)
+        assets_button = self.window.tree.itemWidget(root, 6).findChild(QPushButton)
         self.assertEqual(assets_button.size().width(), 36)
         self.assertEqual(assets_button.toolTip(), '素材')
         self.assertFalse(assets_button.icon().isNull())
@@ -723,6 +815,31 @@ class ConsumerUiTests(unittest.TestCase):
         finally:
             painter.end()
 
+    def test_multiple_status_badges_have_separate_space(self):
+        from PySide6.QtCore import QRect
+        from PySide6.QtGui import QImage, QPainter
+        from PySide6.QtWidgets import QStyleOptionViewItem
+        from app.consumer import DEPTH_STATUS_ROLE, STATUS_ICONS_ROLE
+        self.populate(1)
+        item = self.window.tree.topLevelItem(0)
+        item.setText(1, 'A long status label that must not overlap icons')
+        item.setData(1, STATUS_ICONS_ROLE, [('style', '#111111'), ('music', '#222222')])
+        item.setData(1, DEPTH_STATUS_ROLE, 'complete')
+        index = self.window.tree.indexFromItem(item, 1)
+        option = QStyleOptionViewItem(); option.initFrom(self.window.tree); option.rect = QRect(0, 0, 200, 30)
+        surface = QImage(200, 30, QImage.Format.Format_ARGB32)
+        painter = QPainter(surface)
+        marker = Mock()
+        try:
+            with patch('app.consumer.icon', return_value=marker):
+                self.window.tree.itemDelegateForColumn(1).paint(painter, option, index)
+            rects = [call.args[1] for call in marker.paint.call_args_list]
+            self.assertEqual(len(rects), 3)
+            self.assertTrue(all(a.right() < b.left() for a, b in zip(rects, rects[1:])))
+            self.assertLessEqual(rects[-1].right(), option.rect.right())
+        finally:
+            painter.end()
+
     def test_animation_settings_are_expandable_and_saved(self):
         source = self.root / 'input'
         source.mkdir()
@@ -938,7 +1055,9 @@ class ConsumerUiTests(unittest.TestCase):
         self.assertIsNone(self.window.active_op)
         self.assertEqual(self.window.batches[self.window.last_batch]['counts'], {'skipped': 1, 'success': 1})
         self.assertTrue(has_lrclib(self.window.workspace, 's1'))
-        self.assertIn('🌐', self.window.tree.topLevelItem(1).text(2))
+        from app.consumer import STATUS_ICONS_ROLE
+        badges = self.window.tree.topLevelItem(1).data(2, STATUS_ICONS_ROLE)
+        self.assertIn('cloud', [badge[0] for badge in badges])
 
     def test_download_preserves_local_source_and_offsets(self):
         row = dict(id=1, syncedLyrics='[00:01]downloaded', plainLyrics='downloaded')
@@ -1359,7 +1478,7 @@ class ConsumerUiTests(unittest.TestCase):
                     other.centralWidget().setCurrentIndex(1)
                     other.show()
                     self.app.processEvents()
-                    button = other.tree.itemWidget(other.tree.topLevelItem(0), 5)
+                    button = other.tree.itemWidget(other.tree.topLevelItem(0), 5).findChild(QPushButton)
                     self.assertEqual(button.width(), 36)
                     self.assertFalse(button.icon().isNull())
                     self.assertGreaterEqual(other.tree.columnWidth(5), button.width())
@@ -1662,6 +1781,44 @@ class ConsumerUiTests(unittest.TestCase):
             view._depth_error(key, 'test failure')
         self.assertIn('深度處理失敗', view.background_status.text())
         self.assertEqual(view.background_status.toolTip(), 'test failure')
+        view.close()
+
+    def test_prepared_cache_replaces_old_or_failed_playback_result(self):
+        view = self.karaoke_fixture()
+        view.depth_enabled = True
+        view.canvas.motion_enabled = True
+        key = ('photo.png', 1, 2)
+        view._depth_results[key] = {'mask': 'old.png'}
+        view._depth_failed.add(key)
+        current = {'mask': 'new.png', 'method': 'character'}
+        with patch.object(view, '_depth_current_key', return_value=key), \
+             patch('app.model_store.ModelStore.ready', return_value=True), \
+             patch('app.depth_cache.lookup', return_value=current), \
+             patch.object(view, '_apply_depth_result') as apply:
+            view._start_depth_current()
+        apply.assert_called_once_with(current)
+        self.assertNotIn(key, view._depth_failed)
+        self.assertEqual(view._depth_results[key], current)
+        view.close()
+
+    def test_playback_uses_selected_mask_or_depth_mode(self):
+        view = self.karaoke_fixture()
+        view.depth_enabled = True
+        view.canvas.motion_enabled = True
+        image = self.root / 'background.png'
+        key = (str(image.resolve()), 1, 1)
+        result = {'mask': 'mask.png', 'method': 'character_pose', 'pose_points': [[.5, .5, 1, 0]]}
+        with patch.object(view, '_depth_current_key', return_value=key), \
+             patch('app.model_store.ModelStore.ready', return_value=True), \
+             patch('app.depth_cache.lookup', return_value=result) as lookup, \
+             patch.object(view, '_apply_depth_result') as apply:
+            view.animation_choices = {key[0]: 'mask'}
+            view._start_depth_current()
+            self.assertEqual(apply.call_args.args[0]['method'], 'character')
+            view.animation_choices = {key[0]: 'depth'}
+            view._start_depth_current()
+            self.assertFalse(lookup.call_args.args[3]['background_character_motion'])
+            self.assertTrue(lookup.call_args.args[3]['_animation_cache_depth'])
         view.close()
 
     def test_background_waits_briefly_for_current_depth(self):

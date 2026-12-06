@@ -30,6 +30,7 @@ class BootstrapPoc : Form {
     string selectedLanguage="en";
     bool noLaunch;
     bool wantSeparation, wantStyling;
+    bool updateMode, automaticAttempt, preservePartial;
     volatile bool modelProgress;
     DateTime lastProgress=DateTime.MinValue;
     readonly Dictionary<string,string[]> words = new Dictionary<string,string[]> {
@@ -46,7 +47,9 @@ class BootstrapPoc : Form {
         {"done",new[]{"Preparation complete.","準備完成。","準備が完了しました。"}},
         {"failed",new[]{"Some components failed. Retry or start with the available features. Details: .app_data/logs/bootstrap.log","部分元件失敗，可重試或使用已完成的功能。詳情：.app_data/logs/bootstrap.log","一部の準備に失敗しました。再試行するか、利用可能な機能で開始できます。詳細：.app_data/logs/bootstrap.log"}},
         {"cancelled",new[]{"Cancelled. Completed components are preserved.","已取消，完成的元件會保留。","キャンセルしました。準備済みの環境は保持されます。"}},
-        {"saving",new[]{"Saving settings","儲存設定","設定を保存"}}
+        {"saving",new[]{"Saving settings","儲存設定","設定を保存"}},
+        {"update_title",new[]{"KaraMorph — Update","KaraMorph — 更新現有安裝","KaraMorph — 既存環境の更新"}},
+        {"update_intro",new[]{"Checking the existing installation. Only missing or changed components will be prepared; existing settings and data are kept.","正在檢查既有安裝，只準備缺少或需要更新的元件，保留現有設定與資料。","既存の環境を確認し、不足または更新が必要な項目のみ準備します。設定とデータは保持されます。"}}
     };
     void Outcome(string component, Exception error=null) {
         string label=component=="ui"?"UI":T(component);
@@ -77,6 +80,7 @@ class BootstrapPoc : Form {
     void Localize() {
         Text=T("title"); explanation.Text=T("intro"); separation.Text=T("separation"); styling.Text=T("styling");
         start.Text=T("start"); cancel.Text=T("cancel"); launch.Text=T("launch"); status.Text=T("idle");
+        if(updateMode) { Text=T("update_title"); explanation.Text=T("update_intro"); }
     }
     void Stage(string key,string detail) { if(worker.IsBusy) worker.ReportProgress(0,T(key)+detail); }
     volatile bool cancelled;
@@ -179,28 +183,42 @@ class BootstrapPoc : Form {
         Stage("preparing",component);
         Directory.CreateDirectory(P(".app_data/logs")); Directory.CreateDirectory(P(".app_data/cache/tmp"));
         using(var exclusive = new FileStream(P(".app_data/bootstrap.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) {
-            if(RuntimeReady(component)) return;
-            string uv = P(".tools/bin/uv.exe"), stamp = uv + ".sha256";
-            if(!File.Exists(uv) || !File.Exists(stamp) || Hash(uv) != File.ReadAllText(stamp).Trim()) DownloadUv();
-            Run(uv,"--version");
             string version = component == "styling" ? "3.11.16" : "3.10.21";
-            string managed = P(".runtime/python/cpython-" + version + "-windows-x86_64-none");
-            Run(uv,"--no-config python install cpython-" + version + "-windows-x86_64-none --no-registry --no-bin");
             string folder = P(".runtime/" + component), python = Path.Combine(folder,"python.exe");
-            if(!File.Exists(Path.Combine(folder,".python-copied"))) {
-                // A copied standalone interpreter has no absolute venv base path.
+            string requirements = P("scripts/requirements-" + component + "-windows.lock.txt");
+            string uv = P(".tools/bin/uv.exe"), stamp = uv + ".sha256";
+            string copyPending=Path.Combine(folder,".python-copy-in-progress");
+            if(!File.Exists(python) || File.Exists(copyPending)) {
+                if(!File.Exists(uv) || !File.Exists(stamp) || Hash(uv) != File.ReadAllText(stamp).Trim()) DownloadUv();
+                Run(uv,"--version");
+                string managed = P(".runtime/python/cpython-" + version + "-windows-x86_64-none");
+                Run(uv,"--no-config python install cpython-" + version + "-windows-x86_64-none --no-registry --no-bin");
                 Report("Preparing portable Python " + version);
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(copyPending,version);
                 CopyBase(managed, folder);
                 File.WriteAllText(Path.Combine(folder,".python-copied"),version);
+                File.Delete(copyPending);
             }
-            string requirements = P("scripts/requirements-" + component + "-windows.lock.txt");
-            Run(python,"-c " + Q("import sys,pathlib; assert pathlib.Path(sys.prefix).resolve()==pathlib.Path(sys.argv[1]).resolve()") + " " + Q(folder));
+            if(Run(python,"-c " + Q("import sys,pathlib; assert pathlib.Path(sys.prefix).resolve()==pathlib.Path(sys.argv[1]).resolve(); assert '.'.join(map(str,sys.version_info[:3]))==sys.argv[2]") + " " + Q(folder) + " " + Q(version),true)!=0)
+                throw new Exception("Existing " + component + " Python is invalid or has a different version. The environment was left untouched; see .app_data/logs/bootstrap.log.");
             // The downloaded managed base stays untouched. This private clone
             // belongs to KaraMorph, not uv's managed Python installation.
             string managedMarker = Path.Combine(folder,"Lib","EXTERNALLY-MANAGED");
             if(File.Exists(managedMarker)) File.Delete(managedMarker);
-            string index = component == "ui" ? "" : " --extra-index-url https://download.pytorch.org/whl/" + (component == "styling" ? "cu128" : "cu124") + " --index-strategy unsafe-best-match";
-            Run(uv,"--no-config pip sync --system --python " + Q(python) + " " + Q(requirements) + " --only-binary :all:" + index);
+            int packageStatus=Run(python,Q(P("scripts/check_runtime.py")) + " " + Q(requirements),true);
+            if(packageStatus != 0 && packageStatus != 1) throw new Exception("Could not check pinned packages for " + component + ". See .app_data/logs/bootstrap.log");
+            if(packageStatus==1) {
+                // A previous successful installation may have been damaged or
+                // interrupted later. Do not leave its ready marker behind.
+                string readyStamp=P(".app_data/bootstrap-" + component + ".ready");
+                if(File.Exists(readyStamp)) File.Delete(readyStamp);
+                if(!File.Exists(uv) || !File.Exists(stamp) || Hash(uv) != File.ReadAllText(stamp).Trim()) DownloadUv();
+                Run(uv,"--version");
+                string index = component == "ui" ? "" : " --extra-index-url https://download.pytorch.org/whl/" + (component == "styling" ? "cu128" : "cu124") + " --index-strategy unsafe-best-match";
+                Run(uv,"--no-config pip install --system --python " + Q(python) + " --requirement " + Q(requirements) + " --only-binary :all:" + index);
+                Run(python,Q(P("scripts/check_runtime.py")) + " " + Q(requirements));
+            } else Report("All pinned packages already installed: " + component);
             if(component == "ui") {
                 Run(python, Q(P("scripts/prepare_soundtouch.py")));
                 Run(python, Q(P("scripts/bootstrap_smoke.py")));
@@ -216,7 +234,8 @@ class BootstrapPoc : Form {
             if(!File.Exists(dll) || Hash(dll)!="33caafa82b5e89e66d2ca4f9e2137aae1a1e2693f119c62236295878c61406ea") return false;
         }
         string stamp=P(".app_data/bootstrap-"+component+".ready");
-        return File.Exists(P(".runtime/"+component+"/python.exe")) && File.Exists(stamp) &&
+        return !File.Exists(P(".runtime/"+component+"/.python-copy-in-progress")) &&
+            File.Exists(P(".runtime/"+component+"/python.exe")) && File.Exists(stamp) &&
             File.ReadAllText(stamp).Trim()==Hash(P("scripts/requirements-"+component+"-windows.lock.txt"));
     }
     bool Ready() { return RuntimeReady("ui"); }
@@ -239,6 +258,25 @@ class BootstrapPoc : Form {
         foreach(string group in new[]{"separation","styling"})
             if(selection.ContainsKey(group) && (bool)selection[group] && (!RuntimeReady(group)||!ModelsReady(group))) return false;
         return true;
+    }
+    bool PreviouslyCompleted() {
+        var selection=ReadJson(".app_data/bootstrap-selection.json");
+        return selection.ContainsKey("completed") && selection["completed"] is bool && (bool)selection["completed"];
+    }
+    void StartPreparation(bool automatic) {
+        outcomes.Text="";
+        automaticAttempt=automatic;
+        wantSeparation=separation.Checked && !(automatic && preservePartial);
+        wantStyling=styling.Checked && !(automatic && preservePartial);
+        cancelled=false;busy=true;start.Enabled=false;launch.Enabled=false;cancel.Enabled=true;
+        languages.Enabled=false;separation.Enabled=false;styling.Enabled=false;worker.RunWorkerAsync();
+    }
+    void BeginUpdate() {
+        updateMode=true;
+        var selection=ReadJson(".app_data/bootstrap-selection.json");
+        preservePartial=selection.ContainsKey("allow_partial") && selection["allow_partial"] is bool && (bool)selection["allow_partial"];
+        Localize();
+        Shown += (s,e) => StartPreparation(true);
     }
     void Launch() {
         Directory.CreateDirectory(P(".app_data/logs"));
@@ -263,14 +301,13 @@ class BootstrapPoc : Form {
         languages.SelectedIndexChanged+=(s,e)=>{ selectedLanguage=new[]{"en","zh_TW","ja"}[languages.SelectedIndex]; Localize(); };
         worker.DoWork+=(s,e)=>{
             bool failed=false;
-            SaveLanguage();
-            WriteJson(".app_data/bootstrap-selection.json",new Dictionary<string,object>{{"separation",wantSeparation},{"styling",wantStyling},{"completed",false}});
+            if(!automaticAttempt) SaveLanguage();
             try { Prepare("ui"); Outcome("ui"); } catch(OperationCanceledException){throw;} catch(Exception error){Report(error.ToString());Outcome("ui",error);failed=true;}
             if(!Ready()) { e.Result=true; return; }
             foreach(string group in new[]{"separation","styling"}) {
                 bool selected=group=="separation"?wantSeparation:wantStyling;
                 if(!selected) continue;
-                try { Prepare(group); PrepareModels(group); Outcome(group); }
+                try { Prepare(group); if(!ModelsReady(group)) PrepareModels(group); Outcome(group); }
                 catch(OperationCanceledException){throw;}
                 catch(Exception error){Report(error.ToString());Outcome(group,error);failed=true;}
             }
@@ -282,12 +319,16 @@ class BootstrapPoc : Form {
             separation.Enabled=true;styling.Enabled=true;launch.Enabled=Ready();
             if(e.Error is OperationCanceledException) status.Text=T("cancelled");
             else if(e.Error!=null || (bool)e.Result) status.Text=T("failed");
-            else status.Text=T("done");
+            else {
+                status.Text=T("done");
+                if(updateMode && !noLaunch) {
+                    try { if(!automaticAttempt) SaveSelection(false); Hide(); Launch(); Close(); }
+                    catch(Exception error) { Show(); status.Text=T("failed"); MessageBox.Show(error.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Error); }
+                }
+            }
         };
         start.Click+=(s,e)=>{
-            outcomes.Text="";wantSeparation=separation.Checked;wantStyling=styling.Checked;
-            cancelled=false;busy=true;start.Enabled=false;launch.Enabled=false;cancel.Enabled=true;
-            languages.Enabled=false;separation.Enabled=false;styling.Enabled=false;worker.RunWorkerAsync();
+            StartPreparation(false);
         };
         launch.Click+=(s,e)=>{
             cancelled=false;
@@ -315,7 +356,8 @@ class BootstrapPoc : Form {
             }
             if(args.Length>0 && args[0]!="--setup") throw new ArgumentException("Unknown option");
             app.noLaunch=Array.IndexOf(args,"--no-launch")>=0;
-            if(args.Length==0 && app.Completed()) app.Launch(); else Application.Run(app);
+            if(args.Length==0 && app.Completed()) app.Launch();
+            else { if(args.Length==0 && app.PreviouslyCompleted()) app.BeginUpdate(); Application.Run(app); }
             return 0;
         } catch(Exception error) {
             try {if(app!=null) app.Report(error.ToString());} catch {}

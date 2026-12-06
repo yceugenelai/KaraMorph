@@ -4,12 +4,15 @@ import hashlib
 import json
 import zipfile
 from pathlib import Path
-from export_source import ROOT, source_paths
+try:
+    from .export_source import ROOT, source_paths
+except ImportError:
+    from export_source import ROOT, source_paths
 
 
 def review(archive_path):
     archive_path = Path(archive_path)
-    scripts = {'BootstrapPoc.cs', 'bootstrap_models.py', 'bootstrap_smoke.py', 'prepare_soundtouch.py',
+    scripts = {'BootstrapPoc.cs', 'bootstrap_models.py', 'bootstrap_smoke.py', 'check_runtime.py', 'prepare_soundtouch.py',
                'requirements-ui-windows.lock.txt', 'requirements-separation-windows.lock.txt',
                'requirements-styling-windows.lock.txt'}
     root_files = {'run_app.py', 'runtime_config.py', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
